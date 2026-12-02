@@ -1,0 +1,51 @@
+customer_id,name,rank,arr
+C1314,Reyes Wexler Law,1,103872
+C1143,Moreau & Whitfield Advisory,2,81696
+C1096,Duarte Strategy,3,79584
+C1080,Birch Media,4,78528
+C1078,"Yates, Oyelaran & Co",5,77472
+C1244,Stonegate Partners,6,77472
+C1060,Summit Architecture,7,76416
+C1252,Zeller Strategy,8,76416
+C1159,Highmoor Creative,9,73248
+C1095,Greystone Architecture,10,72192
+C1348,Ellery Legal,11,70080
+C1505,Achebe + Pemberton Architects,12,67968
+C1011,Corbin Strategy,13,66912
+C1368,Riverside Technology Services,14,66912
+C1055,Tan Zeller Chartered Accountants,15,65856
+C1222,Devlin Whitlock Engineers,16,65856
+C1237,Fairview Engineering Group,17,64800
+C1366,Kessler Consulting,18,63744
+C1067,Bramwell Legal,19,62688
+C1273,Jessop & Orwell Agency,20,62688
+C1145,Ashby Consulting,21,61632
+C1380,Crane Consulting,22,61632
+C1073,Riverside Partners,23,60576
+C1329,"Tavish, Brandt & Co",24,59520
+C1032,Ashgrove Architecture,25,58464
+C1187,Sinclair Strategy,26,58464
+C1370,Ellery & Bramwell CPAs,27,57408
+C1445,Underhill Birch Law,28,57408
+C1337,Pemberton Consulting,29,56352
+C1419,Eastman Media,30,55296
+C1196,Hale Legal,31,54240
+C1035,Gallagher Media,32,53184
+C1443,Fairbanks & Castell Advisory,33,52128
+C1413,Reyes Consulting,34,51072
+C1420,Orwell & Bramwell CPAs,35,51072
+C1129,Bell Drummond IT,36,50016
+C1485,Radcliffe & Hale Advisory,37,50016
+C1007,Bramwell & Hume Agency,38,48960
+C1113,Studio Holloway,39,48960
+C1330,Calloway Legal,40,48960
+C1264,Westbrook Engineering Group,41,47904
+C1154,Okafor & Nakamura LLP,42,46848
+C1179,Greystone Engineering Group,43,46848
+C1048,Hollis & Petrov LLP,44,45792
+C1219,Lindqvist & Underhill Technology,45,45792
+C1020,Redfern Digital,46,44736
+C1081,"Kowalczyk, Moreau & Co",47,44064
+C1254,Upton & Bell Advisory,48,44064
+C1111,Fairview Architecture,49,43680
+C1282,Eastman & Wexler CPAs,50,43680
