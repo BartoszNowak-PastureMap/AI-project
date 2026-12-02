@@ -1,7 +1,9 @@
 {% extends 'base.html' %}
 {% block title %}Reports{% endblock %}
 {% block body %}
-{{ ui.page_head('Shadow week and rules', 'For the COO, the VP Finance and the Radar team. Every figure comes from this run\'s scripts and inputs. Where a figure disagrees with the pitch, the difference is shown, not tuned away.', eyebrow='Reports') }}
+{% call ui.page_head('Shadow week and rules', 'For the COO, the VP Finance and the Radar team. Every figure comes from this run\'s scripts and inputs. Where a figure disagrees with the pitch, the difference is shown, not tuned away.', eyebrow='Reports') %}
+  <a class="btn" href="{{ url_for('week_view') }}">{{ ui.icon('reports', 's') }}End-of-week page</a>
+{% endcall %}
 
 {% set acc = run.acceptance or [] %}
 {% set matched = acc|selectattr('ok')|list|length %}
@@ -32,13 +34,20 @@
   <div class="card"><div class="card-head">{{ ui.icon('clock', 's') }}<h3>Blockers</h3></div>
     {% if du.blockers %}<ul class="reason-list">{% for x in du.blockers %}<li><span class="dot health-amber"></span><span>{{ x }}</span></li>{% endfor %}</ul>{% else %}<p class="muted small">None.</p>{% endif %}</div>
 </div>
-<p class="small muted">A person reads this, edits it and sends it. Radar sends nothing.</p>
+<p class="small muted">A person reads this, edits it and sends it. Radar sends nothing.{% if update_text %} <button class="btn secondary sm" type="button" data-detail="update-text" data-title="Daily update as plain text">Plain text to copy</button>{% endif %}</p>
+{% if update_text %}<template id="update-text"><pre class="plain-text">{{ update_text }}</pre></template>{% endif %}
 
-<h2 class="anchor" id="overrides">Overrides by rule and lane</h2>
-<p class="small muted">Disagree rate is disagreements divided by the rows she reviewed. Under the lighter protocol she marks only the rows she touches, so review coverage is shown alongside. A rule above {{ ((run.config.override_rewrite_threshold|float) * 100)|round|int if run.config else 15 }}% is rewritten.</p>
+<h2 class="anchor" id="overrides">Overrides this week, by rule and lane</h2>
+{% set wk = run.week_overrides or {} %}
+<p class="small muted">{{ wk.start }} to {{ wk.end }}, {{ (wk.days or [])|length }} run(s). Shown counts each invoice once per rule over the week. The disagree rate is disagreements divided by the rows she reviewed. Under the lighter protocol she marks only the rows she touches, so coverage is shown alongside. A rule above {{ ((wk.threshold or 0.15) * 100)|round|int }}% is rewritten.</p>
 <div class="table-card static"><div class="table-scroll"><table class="sortable"><thead><tr><th>Lane</th><th>Rule</th><th class="num">Shown</th><th class="num">Reviewed</th><th class="num">Coverage</th><th class="num">Disagreed</th><th class="num">Rate</th><th data-nosort><span class="sr-only">Verdict</span></th></tr></thead><tbody>
-{% for r in run.override_summary or [] %}<tr><td>{{ ui.lane(r.lane_key, r.lane) }}</td><td><span class="rule">{{ r.rule }}</span></td><td class="num">{{ r.shown }}</td><td class="num">{{ r.reviewed }}</td><td class="num">{{ r.coverage|pct }}</td><td class="num">{{ r.disagreed }}</td><td class="num">{{ r.rate|pct if r.rate is not none else '–' }}</td><td>{% if r.rewrite %}<span class="pill bad">rewrite</span>{% endif %}</td></tr>{% endfor %}
-</tbody></table></div></div>
+{% for r in wk.rows or [] %}<tr><td>{{ ui.lane(r.lane_key, r.lane) }}</td><td><span class="rule">{{ r.rule }}</span></td><td class="num">{{ r.shown }}</td><td class="num">{{ r.reviewed }}</td><td class="num">{{ r.coverage|pct if r.coverage is not none else '–' }}</td><td class="num">{{ r.disagreed }}</td><td class="num">{{ r.rate|pct if r.rate is not none else '–' }}</td><td>{% if r.rewrite %}<span class="pill bad">rewrite</span>{% endif %}</td></tr>{% endfor %}
+</tbody>{% if wk.total %}<tfoot><tr><th colspan="2">All lanes</th><td class="num">{{ wk.total.shown }}</td><td class="num">{{ wk.total.reviewed }}</td><td class="num">{{ wk.total.coverage|pct if wk.total.coverage is not none else '–' }}</td><td class="num">{{ wk.total.disagreed }}</td><td class="num">{{ wk.total.rate|pct if wk.total.rate is not none else '–' }}</td><td></td></tr></tfoot>{% endif %}</table></div></div>
+{% if wk.disagreements %}<p class="small"><button class="btn secondary sm" type="button" data-detail="disagreements" data-title="Her disagreements this week">Her {{ wk.disagreements|length }} disagreement(s), with reasons</button></p>
+<template id="disagreements"><table class="plain"><thead><tr><th>Date</th><th>Invoice</th><th>Rule</th><th>Lane</th><th>Reason</th></tr></thead><tbody>
+{% for d in wk.disagreements %}<tr><td class="tnum">{{ d.date }}</td><td class="mono">{{ d.invoice_id }}</td><td><span class="rule">{{ d.rule }}</span></td><td>{{ d.lane }}{% if d.to_lane %} → {{ d.to_lane }}{% endif %}</td><td>{{ d.reason }} <span class="sub">{{ d.who }}</span></td></tr>{% endfor %}
+</tbody></table></template>{% elif not (wk.total and wk.total.reviewed) %}<p class="small muted">No marks this week yet. They come from the Overrides tab in the Sheet.</p>{% endif %}
+{% if wk.skipped %}<p class="small">{{ wk.skipped }} mark(s) not counted: missing verdict, name or reason.</p>{% endif %}
 
 <h2 class="anchor" id="check">How the Check cases closed</h2>
 {% set cs = run.check_summary or {} %}
@@ -57,20 +66,33 @@
 <div class="card">{{ ui.empty('No Check cases logged yet', 'The AR Specialist fills the Check log tab in the Sheet during the shadow week.', 'rows') }}</div>
 {% endif %}
 
-<h2 class="anchor" id="hours">Hours: measured against the 16</h2>
-{% set ts = run.time_summary or {} %}
+<h2 class="anchor" id="hours">Hours: the model against the 16</h2>
+{% set tm = run.time_model or {} %}{% set ts = run.time_summary or {} %}
+{% if tm.totals %}
+<div class="kpis">
+  {% for sc in tm.scenarios %}{{ ui.kpi(tm.labels[sc], '%.1f h'|format(tm.on_baseline[sc]), ('%.0f%% of today · %.1f h modelled'|format(100 * tm.ratio[sc], tm.totals[sc])), 'clock', tone='' ) }}{% endfor %}
+</div>
 <div class="card">
-  <div class="hero-facts" style="margin-top:0">
-    <div><b>{{ ts.baseline_hours }} h</b>a week on FIN-1 today</div>
-    <div><b>{{ ('%.1f h'|format(ts.minutes / 60)) if ts.entries else '–' }}</b>logged so far</div>
-    <div><b>{{ ts.ledger_invoices_per_month }}</b>invoices a month (ledger)</div>
-    <div><b>{{ ts.process_doc_invoices_per_month }}</b>a month (process doc)</div>
+  <div class="card-head">{{ ui.icon('clock', 's') }}<h3>Hours a week by step</h3>
+    {% if tm.measured_share.today %}<span class="pill ok">{{ tm.measured_share.today|pct }} measured</span>{% else %}<span class="pill warn">all assumed</span>{% endif %}
+    <span class="pill {{ 'ok' if tm.volume.measured else 'warn' }}">{{ tm.volume.per_month|round|int }} invoices a month, {{ 'measured' if tm.volume.measured else 'assumed' }}</span></div>
+  <div class="hbars" role="img" aria-label="Hours a week on the 16-hour baseline: {% for sc in tm.scenarios %}{{ tm.labels[sc] }} {{ '%.1f'|format(tm.on_baseline[sc]) }}{{ ', ' if not loop.last }}{% endfor %}">
+    {% for sc in tm.scenarios %}<div class="hbar"><span class="hbar-label">{{ tm.labels[sc] }}</span><span class="hbar-track"><span class="hbar-fill{{ ' base' if sc == 'today' }}" style="width:{{ (100 * tm.on_baseline[sc] / tm.baseline_hours)|round(1) }}%"></span><span class="hbar-mark" style="left:50%" title="Half of 16"></span></span><span class="hbar-value tnum">{{ '%.1f h'|format(tm.on_baseline[sc]) }}</span></div>{% endfor %}
   </div>
-  <p style="margin-top:14px">The pitch commits to about half the hours. That figure rests on <span class="pill warn">assumed</span> minutes per step until the time log replaces them.</p>
+  <p class="small muted">Bars put each scenario's share of today's modelled hours on the 16-hour baseline. The tick marks half, the pitch's commitment.</p>
+  <div class="table-scroll"><table class="plain"><thead><tr><th>Step</th>{% for sc in tm.scenarios %}<th class="num">{{ tm.labels[sc] }}</th>{% endfor %}</tr></thead><tbody>
+    {% for st in tm.by_step %}<tr><td>{{ st.step }}</td>{% for sc in tm.scenarios %}<td class="num">{{ '%.1f'|format(st[sc]) }}</td>{% endfor %}</tr>{% endfor %}
+  </tbody><tfoot><tr><th>Modelled total</th>{% for sc in tm.scenarios %}<td class="num"><b>{{ '%.1f'|format(tm.totals[sc]) }}</b></td>{% endfor %}</tr></tfoot></table></div>
+  <p class="small" style="margin-top:12px">The model explains <b>{{ '%.1f'|format(tm.totals.today) }} h</b> of the 16 hours the process document states for today{% if run.time_sensitivity %} (at {% for x in run.time_sensitivity %}{{ x.per_month }} invoices a month: {{ '%.1f'|format(x.totals.today) }} h{{ '; ' if not loop.last }}{% endfor %}){% endif %}. That gap is reported, not tuned away: the time log and the VP Finance's invoice count settle it. Minutes per touch are in <span class="mono">radar/config/time_assumptions.csv</span>; each measured time-log type replaces its assumption.</p>
+  {% if tm.problems %}<ul class="reason-list">{% for x in tm.problems %}<li><span class="dot health-red"></span><span>{{ x }}</span></li>{% endfor %}</ul>{% endif %}
+</div>
+{% endif %}
+<div class="card">
+  <div class="card-head">{{ ui.icon('rows', 's') }}<h3>Time log</h3></div>
   {% if ts.entries %}
-    <p>Time log: {{ ts.entries }} entries over {{ ts.days|length }} day(s).</p>
+    <p>{{ ts.entries }} entries over {{ ts.days|length }} day(s), {{ '%.1f'|format(ts.minutes / 60) }} h in all.</p>
     <table class="plain"><thead><tr><th>Type</th><th class="num">Minutes</th></tr></thead><tbody>{% for t, m in ts.by_type.items() %}<tr><td>{{ t }}</td><td class="num">{{ m|round|int }}</td></tr>{% endfor %}</tbody></table>
-  {% else %}<p class="muted small">No time log yet, so hours stay assumed. The monthly invoice count from the VP Finance is also still needed.</p>{% endif %}
+  {% else %}<p class="muted small">No time log yet, so every minute above is assumed. The AR Specialist fills the Time log tab in the Sheet.</p>{% endif %}
 </div>
 
 <h2 class="anchor" id="models">Model checks</h2>
@@ -110,7 +132,7 @@
 <div class="card">
   <ul class="reason-list">
     <li>{% if run.top50 and run.top50.confirmed %}<span class="dot health-green"></span><span>Top-50 list confirmed by the VP Finance ({{ run.top50.confirmed_by }}, {{ run.top50.confirmed_on }}).</span>{% else %}<span class="dot health-red"></span><span><b>Top-50 list:</b> not yet confirmed by the VP Finance.</span>{% endif %}</li>
-    <li><span class="dot health-amber"></span><span><b>Monthly invoice count</b> from QuickBooks (VP Finance). The time model stays “assumed volume” until it arrives.</span></li>
+    <li>{% if run.time_model and run.time_model.volume.measured %}<span class="dot health-green"></span><span><b>Monthly invoice count:</b> {{ run.time_model.volume.per_month|round|int }}, from the Config tab.</span>{% else %}<span class="dot health-amber"></span><span><b>Monthly invoice count</b> from QuickBooks (VP Finance), into the Config tab's <span class="mono">monthly_invoice_count</span>. The hours model stays “assumed volume” until it arrives.</span>{% endif %}</li>
     <li><span class="dot health-amber"></span><span><b>Sender-list file</b> for unknown ticket senders (Head of Support). That fix type is left out until it is approved.</span></li>
     <li><span class="dot health-amber"></span><span><b>Card write-off questions</b> (VP Finance): what a write-off does to the account, the Stripe dunning setting and the approval path above $2,000.</span></li>
   </ul>

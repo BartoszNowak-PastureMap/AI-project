@@ -20,7 +20,7 @@
     <a class="brand" href="{{ url_for('home') }}"><span class="brand-mark">{{ ui.icon('radar') }}</span>Account Radar</a>
     <nav class="nav" aria-label="Views">
       {% for ep, label, ic, count in nav %}
-      <a href="{{ url_for(ep) }}" {% if request.endpoint == ep %}aria-current="page"{% endif %}>{{ ui.icon(ic) }}<span class="label">{{ label }}</span>{% if count %}<span class="count">{{ count }}</span>{% endif %}</a>
+      <a href="{{ url_for(ep) }}" {% if request.endpoint == ep or (ep == 'reports_view' and request.endpoint == 'week_view') %}aria-current="page"{% endif %}>{{ ui.icon(ic) }}<span class="label">{{ label }}</span>{% if count %}<span class="count">{{ count }}</span>{% endif %}</a>
       {% endfor %}
     </nav>
     <div class="sidebar-foot">

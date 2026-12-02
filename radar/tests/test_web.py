@@ -41,7 +41,7 @@ class Pages(unittest.TestCase):
 
     def test_every_page_renders(self):
         for url in ('/', '/collections', '/collections?am=Nadia+Upton', '/renewals', '/renewals?expansion=1',
-                    '/leads', '/leads?lane=Junk', '/fixes', '/fixes?type=stale_contact', '/fixes.csv', '/reports',
+                    '/leads', '/leads?lane=Junk', '/fixes', '/fixes?type=stale_contact', '/fixes.csv', '/reports', '/reports/week',
                     '/customer/C1264', '/search?q=consulting'):
             r = self.c.get(url)
             self.assertEqual(r.status_code, 200, url)

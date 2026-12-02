@@ -5,6 +5,7 @@ escalation phrases in the Sheet. A missing or invalid value falls back to the de
 Structural rules (rule order, the evidence each lane needs) stay in code and change only through the Radar team.
 """
 import csv
+import datetime
 import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -16,6 +17,8 @@ ORDERED_DAYS = [
     ('card_day_first_note', 'card_day_second_note', 'card_day_call', 'card_day_review', 'card_day_writeoff'),
 ]
 FRACTIONS = {'seat_use_low', 'override_rewrite_threshold'}
+# Settings that may stay blank until someone supplies them.
+OPTIONAL = {'monthly_invoice_count': 'count', 'shadow_week_start': 'date'}
 
 
 def _read(path):
@@ -58,10 +61,21 @@ class Config(dict):
                     self[k] = defaults[k]
         for k in defaults:
             if self[k] != defaults[k]:
-                self.notes.append(f'Config: {k} = {self[k]} (default {defaults[k]})')
+                self.notes.append(f'Config: {k} = {self[k]} (default {defaults[k] or "blank"})')
 
     @staticmethod
     def _problem(key, default, value):
+        kind = OPTIONAL.get(key)
+        if kind and not value:
+            return None
+        if kind == 'count':
+            return None if value.isdigit() and int(value) > 0 else 'must be a whole number above 0'
+        if kind == 'date':
+            try:
+                datetime.date.fromisoformat(value)
+                return None
+            except ValueError:
+                return 'must be a date written YYYY-MM-DD'
         if not value:
             return 'is empty'
         if _is_number(default):

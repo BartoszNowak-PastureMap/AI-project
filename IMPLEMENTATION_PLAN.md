@@ -28,7 +28,7 @@ This plan turns `PITCH.md` into build work. Every requirement in the pitch maps 
 | G10 | No Google Sheet, time log, time model or end-of-week report. | 5, 6, 7 |
 | G11 | Output files (`worklist.csv`, `worklist.html`) are written next to the code and are not gitignored, so customer data can be committed by mistake. | Data handling |
 
-**Status, 2 December 2026:** WP1 is built and tested. It closes G1–G9 and G11 in the worklist itself. G3 (the weekly override report) and G10 (the Sheet, time log and reports) depend on WP2 and WP3. WP2 and WP10 are now built too (see their status notes); the remaining pieces of G3 and G10 are WP3's reports. The findings are under "WP1 findings" below.
+**Status, 2 December 2026:** WP1 is built and tested. It closes G1–G9 and G11 in the worklist itself. G3 (the weekly override report) and G10 (the Sheet, time log and reports) depend on WP2 and WP3. WP2, WP3 and WP10 are now built too (see their status notes), which closes G3 and G10 apart from what needs the real Google services. The findings are under "WP1 findings" below.
 
 **Missing from the repo:** the analysis code behind the other "Done means" figures. That covers renewals, expansion, stale contacts, the 352 aliases, the junk-lead rules and the matcher back-test. Those figures have to be **re-derived** (section 7).
 
@@ -174,6 +174,7 @@ Packages are listed in build order.
 - **WP4 to WP8, the one-day build:** they produce the data for the web app's pages. The app itself (section 3a) is built in the same day.
 - **WP9:** only on the COO's decisions.
 - **WP10, day 3:** the visual redesign, finished before the first users open the app.
+- **External services come last.** Everything is first built and tested against local stand-ins: the data-room exports, a local folder in place of the shared Drive folder, and fake Google services for the Sheet. Connecting the real services is done at the very end, in one step. That covers installing the Apps Script in a real Google Sheet, the shared Drive folder and Drive for desktop, the Workspace checks, and any send connection (WP9). Until then, those items stay "open" in each package's status, and no package waits on them.
 
 Every view in WP5 to WP8 is finished only when its web-app page shows it.
 
@@ -316,7 +317,7 @@ Decisions and changes from the text above:
 - **Formula injection.** Imported text that starts with `=`, `+`, `-` or `@` is stored as text. Ticket snippets reach the evidence column, and Sheets would otherwise run them as formulas (for example `IMPORTXML` sending data out). A test covers it.
 - **Public sharing.** The Sheet refuses to import when it is shared with anyone who has the link.
 - **Seeding.** The morning run also publishes `out/config_in_use.csv` and `out/top50_in_use.csv`. They seed the Config and Top-50 tabs, but only while those tabs are empty.
-- **Monday baseline.** The baseline is exported as `from_sheet/monday_baseline.csv` for WP3's end-of-week report. The run does not read it yet.
+- **Monday baseline.** The baseline is exported as `from_sheet/monday_baseline.csv`. WP3's end-of-week page reads it.
 - **Unlogged marks.** A mark that is not yet logged, such as a disagree without a reason, makes Import ask before replacing the Worklist.
 - **Development flag.** Script property `RADAR_DEV_ALLOW_OLD_RUN` lets the Sheet import the data room's old run. Development only, and shown in the Daily summary.
 - **Still open:**
@@ -355,6 +356,30 @@ A person reads it and sends it.
 It ends with a projection of hours with batch approval and with auto-send, using measured minutes, as input to the COO's two separate decisions.
 
 All four reports run as scripts and are also shown at `/reports` in the web app, which is where the COO reads them.
+
+**Status, 2 December 2026:** built and tested on the data room and on a simulated three-run shadow week. The pieces:
+- **Library and inputs.** `radar/lib/shadow.py` holds the week's override report, the marks since the last run, measured hours and the end-of-week page. `radar/lib/timemodel.py` and `radar/config/time_assumptions.csv` hold the hours model.
+- **Scripts.** `override_report.py`, `time_model.py`, `daily_update.py` and `shadow_week_report.py` each recompute from the shared folder (`--home`).
+- **Morning run.** It publishes the same figures in `run.json`, plus `out/daily_update.txt` and `out/shadow_week_report.txt`.
+- **Web app.** `/reports` shows the week's overrides, the hours model and the daily update, with plain text to copy. `/reports/week` is the COO's one page, and it prints.
+- **Tests.** `radar/tests/test_shadow.py`.
+
+Decisions:
+- **The week's override report** counts each invoice once per rule and lane over the week's dated snapshots (`out/worklist_<date>.csv`). Her latest mark per invoice in the week counts against the rule and lane the Sheet recorded when she marked it. Marks without a name or a needed reason are counted as skipped, not dropped silently. "Rewrite" means strictly above the threshold.
+- **The daily update** leads with her disagreements since the previous run's snapshot, quoting her reasons. Then come rules over the line this week, overrides that were not applied, and facts that changed.
+- **The hours model** is one row per time-log type, with four scenarios: today, the worklist (stage 0), batch approval (stage 1) and auto-send (stage 2).
+  - Counts are small expressions over this run's lanes, for example `(lane_hold+lane_flag)*vf`. The evaluator allows only numbers, names and arithmetic.
+  - Each time-log type with entries replaces its assumed minutes per touch. With-tool minutes keep their assumed ratio to today's.
+  - The volume factor uses the Config tab's new `monthly_invoice_count` once the VP Finance supplies it.
+  - New Config setting `shadow_week_start` numbers the weeks for the auto-send gate.
+- **The pitch's own minutes per step are not in the repo.** The assumptions were written fresh from the process document and the data room, before the model was run, and were not tuned afterwards. What the model gives on the data room (ledger volume, 122 a month):
+  - Today: 12.1 hours a week. That is **not 16**. At the process document's 450 invoices a month it gives 35.8. Neither volume reproduces the 16 hours, which is the gap the time log and the invoice count have to settle.
+  - With the worklist: 51% of today, about 8.1 of the 16 hours. That is close to the pitch's "about half".
+  - With auto-send: a further 0.4 hours, against the pitch's "about an hour".
+- **The end-of-week page** follows the pitch's order: measured hours against the 16, beside her Monday guess and the model; then override rate by lane; then Check closure.
+  - The two decisions follow, each with its own gate. Auto-send is never shown as met before week 4.
+  - With a time log, each scenario is also projected from her measured week: her hours per step times the model's saving for that step. This uses her measured minutes without trusting the model's touch counts.
+- **Still open:** the shadow week itself, which needs the real Sheet (see "External services come last").
 
 ### WP4. Shared loading and identity resolution (build hours 1–2)
 

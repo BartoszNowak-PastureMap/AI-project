@@ -16,6 +16,10 @@ For the morning runner and the Radar team. The AR Specialist only needs the READ
    - config changes
    - warnings
 
+5. **Send the daily update.** Open `/reports` in the web app (or `out/daily_update.txt`). Read the draft, edit it, and send it to the COO yourself. It leads with what the tool got wrong; keep that order. Radar sends nothing.
+
+**At the end of the shadow week,** open `/reports/week`, check the "Still missing" box is empty or explained, and print it or save it as a PDF for the COO. `python3 radar/shadow_week_report.py` prints the same page as text.
+
 **If an input is late or the run stops,** nothing is published, and the Sheet keeps refusing to import an old run. Message the COO the same day with what is missing.
 
 | Message | What to do |
@@ -44,8 +48,9 @@ For the morning runner and the Radar team. The AR Specialist only needs the READ
      - the edit trigger that logs her marks
      - the daily 06:30 export to `from_sheet/`
    - The triggers run with the rights of whoever ran setUp. Run it from a Radar team account that stays in the company.
-4. **Seed the Config and Top-50 tabs.** Run one import. The Config and Top-50 tabs are filled from `out/config_in_use.csv` and `out/top50_in_use.csv`, but only while they are empty.
+4. **Seed the Config and Top-50 tabs.** (If the Config tab was seeded before 2 December 2026, add two rows by hand: `monthly_invoice_count` and `shadow_week_start`, both blank.) Run one import. The Config and Top-50 tabs are filled from `out/config_in_use.csv` and `out/top50_in_use.csv`, but only while they are empty.
    - The VP Finance confirms the top-50 list by filling `confirmed_by` and `confirmed_on`.
+   - When the VP Finance sends the QuickBooks invoice count, put it in the Config tab's `monthly_invoice_count`. Put the shadow week's Monday in `shadow_week_start`.
 5. **Check the protections.** In Data > Protect sheets and ranges:
    - The Worklist's engine columns and the Overrides tab (all but the reason column) should list only the Radar team as editors.
    - The AR Specialist edits only her own columns.

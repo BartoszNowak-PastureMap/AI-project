@@ -11,7 +11,8 @@ It is **read-only**: it writes nothing to HubSpot, Stripe, QuickBooks or Zendesk
 | `radar/run_daily.py` | The morning run. Reads the exports and writes every view to an `out/` folder. Standard library only. |
 | `radar/worklist.py` | The collections worklist on its own, for the command line. The rules are in `radar/lib/collections_rules.py`. |
 | `radar/sanitise_tickets.py` | Support's tool. It turns the Zendesk export into 160-character redacted snippets, plus markers for cited invoices and escalation phrases. Run it with `--config <Config tab export>` to use the AR Specialist's phrase list, or with `--selftest`. |
-| `radar/config/` | `defaults.csv` (lane names, reminder and card days, thresholds, escalation phrases; the Sheet's Config tab overrides them) and message templates. |
+| `radar/config/` | `defaults.csv` (lane names, reminder and card days, thresholds, escalation phrases, the monthly invoice count; the Sheet's Config tab overrides them), `time_assumptions.csv` (the hours model's assumed minutes) and message templates. |
+| `radar/override_report.py`, `time_model.py`, `daily_update.py`, `shadow_week_report.py` | The shadow-week reports, each recomputed from the shared folder: overrides by rule and lane this week, the hours model, the COO's daily update draft, and the end-of-week page. `radar/check_report.py` reports the Check log on its own. |
 | `radar/lib/` | The engine: loading, identity resolution, renewals, leads, data fixes, Customer 360, matcher, reports. |
 | `radar/web/` | The Account Radar web app (Flask). It runs on your own computer only. |
 | `radar/sheets/` | The AR Specialist's Collections Google Sheet: Apps Script `collections.gs` and its manifest. Installed by hand; see `radar/RUNBOOK.md`. |
@@ -103,7 +104,8 @@ Use an account manager's name exactly as it appears in HubSpot, for example `Nad
 | Renewals | `/renewals` | 123 renewals in the next 120 days, ranked by risk. Use the "Expansion" filter to see the 19 accounts using every seat. |
 | Leads | `/leads` | The last 30 days of leads in three lanes. Override a lane with a reason; it applies from the next run. |
 | Data fixes | `/fixes` | Stale billing contacts, name mismatches and consistency checks. Confirm or reject each one, or download the list as CSV. |
-| Reports | `/reports` | The pitch's figures against this run, the daily update draft, overrides by rule, Check closure and model back-tests. |
+| Reports | `/reports` | The pitch's figures against this run, the daily update draft (with plain text to copy), this week's overrides by rule, Check closure, the hours model and model back-tests. |
+| End of week | `/reports/week` | The COO's one page: measured hours against the 16, override rate by lane, how the Check cases closed, and the two decisions. Print it from the browser. |
 
 Shortcuts: press `/` or `Ctrl+K` (`Cmd+K` on a Mac) to search from any page. The moon icon in the top bar switches between light and dark themes, and "Density" makes tables more compact. Both settings are remembered on your computer. On Collections and Leads, "Evidence" or "Details" opens the full text of a row in a side panel.
 
@@ -122,7 +124,7 @@ Everything goes under one "Account Radar" folder (`--home`). For development thi
 | Folder | Written by | Contents |
 |---|---|---|
 | `in/` | Support | `tickets_sanitised.csv`, the sanitised ticket export |
-| `out/` | The morning run (one writer) | One CSV per view, `run.json`, and a dated worklist snapshot |
+| `out/` | The morning run (one writer) | One CSV per view, `run.json`, a dated worklist snapshot (the week's override report reads them), `daily_update.txt` and `shadow_week_report.txt` |
 | `from_sheet/` | The Collections Google Sheet | `overrides.csv`, `check_log.csv`, `time_log.csv`, `config.csv`, `top50.csv`, `monday_baseline.csv` |
 | `from_app/` | Each person's web app | `lead_overrides_<name>.csv` and `fix_confirmations_<name>.csv`, one file per person |
 

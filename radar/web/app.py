@@ -58,6 +58,12 @@ class Store:
     def csv(self, name):
         return self._get(name, read_csv_if) or []
 
+    def text(self, name):
+        def load(path):
+            with open(path, encoding='utf-8') as f:
+                return f.read()
+        return self._get(name, load) or ''
+
     def run(self):
         def load(path):
             with open(path, encoding='utf-8') as f:
@@ -435,7 +441,11 @@ def create_app(home, runner=False, data_dir=None, dev=False, profile_path=None, 
     @app.route('/reports')
     def reports_view():
         return render_template('reports.html', overrides=store.csv('collections_overrides.csv'),
-                               check_log=store.csv('check_log.csv'))
+                               check_log=store.csv('check_log.csv'), update_text=store.text('daily_update.txt'))
+
+    @app.route('/reports/week')
+    def week_view():
+        return render_template('week.html')
 
     # ---------------------------------------------------------------- the morning runner
     @app.route('/run', methods=['POST'])

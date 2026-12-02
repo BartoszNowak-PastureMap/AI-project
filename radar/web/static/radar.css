@@ -414,3 +414,22 @@ dialog.drawer .dlg-body { height: calc(100vh - 66px); }
   thead th { position: static; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* ------------------------------------------------------------------ shadow-week reports (WP3) */
+.hbars { display: grid; gap: 10px; margin: 4px 0 10px; }
+.hbar { display: grid; grid-template-columns: minmax(120px, 220px) 1fr 64px; gap: 12px; align-items: center; font-size: var(--fs-s); }
+.hbar-label { color: var(--text-muted); }
+.hbar-track { position: relative; height: 12px; border-radius: 999px; background: var(--surface-3); }
+.hbar-fill { position: absolute; inset: 0 auto 0 0; border-radius: 999px; background: var(--accent); }
+.hbar-fill.base { background: var(--text-subtle); }
+.hbar-mark { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; background: var(--text); opacity: .55; }
+.hbar-value { text-align: right; font-weight: 600; }
+.step-n { display: inline-grid; place-items: center; width: 26px; height: 26px; margin-right: 10px; border-radius: 999px;
+  background: var(--accent-soft); color: var(--accent-text); font-size: var(--fs-s); font-weight: 700; vertical-align: 2px; }
+ul.tight { margin: 4px 0 0; padding-left: 18px; }
+pre.plain-text { white-space: pre-wrap; font-family: var(--mono); font-size: var(--fs-s); line-height: 1.5; margin: 0; }
+tfoot th, tfoot td { border-top: 1px solid var(--border-strong); font-weight: 600; }
+@media (max-width: 720px) { .hbar { grid-template-columns: 1fr 56px; } .hbar-label { grid-column: 1 / -1; } }
+@media print { .hbar-fill { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
+table.fixed.compact { min-width: 0; }
+table.fixed.mid { min-width: 600px; }

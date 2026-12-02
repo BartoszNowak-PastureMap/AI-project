@@ -5,6 +5,7 @@ import statistics
 
 OVERRIDE_REWRITE_AT = 0.15
 FIN1_HOURS_PER_WEEK = 16   # docs/processes.md, FIN-1
+PROCESS_DOC_INVOICES_PER_MONTH = 450   # docs/processes.md, FIN-1 volume
 
 
 def override_summary(worklist_rows, threshold=OVERRIDE_REWRITE_AT):
@@ -72,24 +73,45 @@ def time_summary(time_log, ledger_invoices_per_month=None):
     days = sorted({r.get('date', '') for r in rows if r.get('date')})
     return dict(entries=len(rows), minutes=sum(r['m'] for r in rows), days=days,
                 by_type=dict(by_type.most_common()), baseline_hours=FIN1_HOURS_PER_WEEK,
-                ledger_invoices_per_month=ledger_invoices_per_month, process_doc_invoices_per_month=450)
+                ledger_invoices_per_month=ledger_invoices_per_month, process_doc_invoices_per_month=PROCESS_DOC_INVOICES_PER_MONTH)
 
 
-def daily_update(worklist_rows, override_rows, rejected_overrides, warnings, config_changes=()):
+def daily_update(worklist_rows, week, rejected_overrides, warnings, config_changes=(), marks=(), lane_name=None):
     """Draft of the COO's short update. Order: what the tool got wrong, what went right, blockers.
-    A person reads it and sends it."""
-    wrong = [f'Rule {r["rule"]} ({r["lane"]}): {r["disagreed"]} of {r["reviewed"]} reviewed rows overridden'
-             + (' - over the threshold, to be rewritten' if r['rewrite'] else '')
-             for r in override_rows if r['disagreed']]
+    marks are her Sheet marks since the previous run; week is shadow.week_overrides(). A person reads it and sends it."""
+    lane_name = lane_name or {}
+    by_id = {r['invoice_id']: r for r in worklist_rows}
+    wrong = []
+    for m in marks:
+        if m['verdict'] != 'disagree':
+            continue
+        row = by_id.get(m['invoice_id'], {})
+        rule = (m.get('original_rule') or '').strip() or row.get('rule', '?')
+        was = (m.get('original_lane') or '').strip() or row.get('rule_lane', '?')
+        to = (m.get('lane') or '').strip()
+        who_cust = row.get('customer', "not on today's list")
+        wrong.append(f'{m["invoice_id"]} ({who_cust}): rule {rule} put it in {was}'
+                     + (f'; she moved it to {to}' if to else '; she disagreed and left the lane')
+                     + f'. Her reason: "{(m.get("reason") or "").strip()}" ({(m.get("who") or "").strip()}, {m["day"]}).')
+    for r in week.get('rows', []):
+        if r['rewrite']:
+            wrong.append(f'Rule {r["rule"]} ({r["lane"]}) is over the {week["threshold"]:.0%} line this week: '
+                         f'{r["disagreed"]} of {r["reviewed"]} reviewed rows overridden. To be rewritten.')
     wrong += [f'Override for {o.get("invoice_id") or o.get("lead_id")} not applied: '
               f'{o.get("problem", "missing reason, name or date")}' for o in rejected_overrides]
     wrong += [f'{r["invoice_id"]}: {r["facts_changed"]}' for r in worklist_rows if r.get('facts_changed')]
     lanes = collections.Counter(r['lane'] for r in worklist_rows)
     right = [f'{len(worklist_rows)} overdue invoices placed in lanes: ' +
              ', '.join(f'{k} {v}' for k, v in lanes.most_common())]
-    reviewed = sum(r['reviewed'] for r in override_rows)
-    if reviewed:
-        right.append(f'{reviewed - sum(r["disagreed"] for r in override_rows)} of {reviewed} reviewed rows agreed with.')
+    agreed = [m for m in marks if m['verdict'] == 'agree']
+    if marks:
+        right.append(f'Since the last update she marked {len(marks)} row(s): {len(agreed)} agreed, '
+                     f'{len(marks) - len(agreed)} disagreed.')
+    t = week.get('total') or {}
+    if t.get('reviewed'):
+        right.append(f'This week so far: {t["reviewed"] - t["disagreed"]} of {t["reviewed"]} reviewed rows agreed with '
+                     f'({t["reviewed"]} of {t["shown"]} rows shown were reviewed).')
     right += list(config_changes)
     blockers = [w for w in warnings if not w.startswith('Collections override')]   # already listed under wrong
-    return dict(wrong=wrong or ['No disagreements recorded yet.'], right=right, blockers=blockers or ['None.'])
+    return dict(wrong=wrong or ['No disagreements recorded since the last update.'], right=right,
+                blockers=blockers or ['None.'])

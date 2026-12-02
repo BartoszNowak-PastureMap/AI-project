@@ -28,7 +28,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
 
-from radar.lib import collections_rules, customer360, datafix, leads, matcher, renewals, reports, templates  # noqa: E402
+from radar.lib import (collections_rules, customer360, datafix, leads, matcher, renewals, reports, shadow,  # noqa: E402
+                       templates, timemodel)
 from radar.lib.config import Config  # noqa: E402
 from radar.lib.identity import Identity  # noqa: E402
 from radar.lib.load import Data, LoadError  # noqa: E402
@@ -159,6 +160,54 @@ def acceptance(data, wl, facts, radar_rows, lead_bt, matcher_bt, fixes, identity
     ]
 
 
+def shadow_week(p, as_of, wl, cfg, overrides, check_log, time_log, ledger_per_month):
+    """WP3: the week's overrides, the marks since the previous run, the hours model and the end-of-week page.
+    Earlier days come from the dated worklist snapshots in out/; today's is the worklist just built."""
+    lane_name = {k: cfg[f'lane_name_{k}'] for k in collections_rules.LANE_KEYS}
+    snaps = shadow.snapshots(p['out'])
+    start, week_no = shadow.week_start(as_of, cfg['shadow_week_start'])
+    rows = {d: read_csv_if(f) for d, f in snaps.items() if start <= d < as_of}
+    rows[as_of] = wl
+    threshold = float(cfg['override_rewrite_threshold'])
+    week = shadow.week_overrides(rows, overrides, lane_name, start, as_of, threshold)
+    prev = shadow.previous_run_date(snaps, as_of)
+    marks = shadow.new_marks(overrides, prev or as_of - dt.timedelta(days=1), as_of)
+    count = cfg['monthly_invoice_count'] or None
+    model = timemodel.build(wl, collections_rules.LANE_KEYS, ledger_per_month, count, time_log)
+    sens = timemodel.sensitivity(wl, collections_rules.LANE_KEYS, ledger_per_month,
+                                 sorted({ledger_per_month, reports.PROCESS_DOC_INVOICES_PER_MONTH}), time_log)
+    hours = shadow.measured_hours(time_log, start, as_of)
+    baseline = shadow.monday_baseline(read_csv_if(sheet_file(p, 'monday_baseline.csv')))
+    eow = shadow.end_of_week(week, hours, baseline, reports.check_summary(check_log), model, week_no)
+    return dict(week=week, marks=marks, model=model, sensitivity=sens, eow=eow, lane_name=lane_name,
+                previous_run=prev.isoformat() if prev else None)
+
+
+def shadow_from_home(home):
+    """The WP3 reports recomputed from the shared folder alone: today's published worklist and run.json, the dated
+    snapshots and the Sheet's latest exports. Used by the four report scripts."""
+    p = paths(home)
+    run_path = os.path.join(p['out'], 'run.json')
+    if not os.path.exists(run_path):
+        raise SystemExit(f'No run found in {p["out"]}. Run radar/run_daily.py first.')
+    with open(run_path, encoding='utf-8') as f:
+        run = json.load(f)
+    as_of = dt.date.fromisoformat(run['as_of'])
+    cfg = Config(sheet_file(p, 'config.csv'))
+    wl = read_csv_if(os.path.join(p['out'], f'worklist_{run["as_of"]}.csv')) or read_csv_if(
+        os.path.join(p['out'], 'worklist.csv'))
+    overrides = read_csv_if(sheet_file(p, 'overrides.csv', os.path.join(HERE, 'overrides.csv')))
+    check_log = read_csv_if(sheet_file(p, 'check_log.csv', os.path.join(HERE, 'check_log.csv')))
+    time_log = read_csv_if(sheet_file(p, 'time_log.csv'))
+    sw = shadow_week(p, as_of, wl, cfg, overrides, check_log, time_log,
+                     run['time_summary']['ledger_invoices_per_month'])
+    sw['daily_update'] = reports.daily_update(
+        wl, sw['week'], run.get('collections_overrides_rejected', []) + run.get('lead_overrides_rejected', []),
+        run.get('warnings', []), run.get('config_changes', []), sw['marks'], sw['lane_name'])
+    sw['as_of'] = run['as_of']
+    return sw
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--data', help='folder with the exports (data-room layout)')
@@ -251,6 +300,8 @@ def main(argv=None):
     matcher_bt = matcher.backtest(data, identity)
     churn = renewals.churn_backtest(data, cfg)
     over = reports.override_summary(wl, float(cfg['override_rewrite_threshold']))
+    sw = shadow_week(p, data.as_of, wl, cfg, sheet_overrides, check_log, time_log,
+                     reports.invoices_per_month(data.invoices, data.as_of))
     figures = acceptance(data, wl, facts, radar_rows, lead_bt, matcher_bt, fixes, identity)
 
     # Search index for the 360 search box: ids, names, standard names, learned aliases, domains.
@@ -298,9 +349,18 @@ def main(argv=None):
             red=sum(1 for c in churn if c['badge_seat_only'] == 'red'), rows=churn),
         override_summary=over, check_summary=reports.check_summary(check_log),
         time_summary=reports.time_summary(time_log, reports.invoices_per_month(data.invoices, data.as_of)),
-        daily_update=reports.daily_update(wl, over, coll_rejected + lead_rejected, warnings, config_changed),
+        daily_update=reports.daily_update(wl, sw['week'], coll_rejected + lead_rejected, warnings, config_changed,
+                                          sw['marks'], sw['lane_name']),
+        week_overrides=sw['week'], time_model=sw['model'], time_sensitivity=sw['sensitivity'],
+        shadow_week=sw['eow'], previous_run=sw['previous_run'],
         acceptance=figures, templates=templates.status_table(),
     ))
+    run = json.load(open(os.path.join(out, 'run.json'), encoding='utf-8'))
+    for name, text in (('daily_update.txt', shadow.update_as_text(run['daily_update'], stamp)),
+                       ('shadow_week_report.txt', shadow.eow_as_text(sw['eow']) + '\n\n' + shadow.week_as_text(sw['week'])
+                        + '\n\n' + timemodel.as_text(sw['model']))):
+        with open(os.path.join(out, name), 'w', encoding='utf-8') as f:
+            f.write(text + '\n')
     print(f'Run as of {stamp} published to {out}')
     print(f'  collections {len(wl)} | renewals {len(radar_rows)} | leads {len(lead_rows)} | fixes {len(fixes)} '
           f'| customers {len(facts)}')

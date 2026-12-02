@@ -112,7 +112,7 @@ class Offline(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_FLASK, 'Flask not installed')
 class PageStructure(unittest.TestCase):
-    URLS = ('/', '/collections', '/renewals', '/renewals?expansion=1', '/leads', '/fixes', '/reports',
+    URLS = ('/', '/collections', '/renewals', '/renewals?expansion=1', '/leads', '/fixes', '/reports', '/reports/week',
             '/customer/C1264', '/search?q=consulting', '/profile', '/customer/NOPE')
 
     def test_one_h1_and_a_skip_link_per_page(self):

@@ -1,0 +1,66 @@
+{% extends 'base.html' %}
+{% block title %}End of week{% endblock %}
+{% block body %}
+{% set e = run.shadow_week or {} %}{% set h = e.hours or {} %}{% set o = e.overrides or {} %}{% set c = e.check or {} %}
+{% call ui.page_head('Shadow week: one page for the COO', (e.week.start ~ ' to ' ~ e.week.end ~ ', ' ~ (e.week.days|length) ~ ' run(s). The numbers for two separate decisions: batch approval and auto-send.') if e.week else '', eyebrow='Reports') %}
+  <a class="btn secondary" href="{{ url_for('reports_view') }}">All reports</a>
+  <button class="btn" type="button" onclick="window.print()">{{ ui.icon('download', 's') }}Print</button>
+{% endcall %}
+{% if not e %}
+<div class="card">{{ ui.empty('No shadow-week figures in this run', 'Run today\'s update again: runs from before WP3 do not carry them.', 'reports') }}</div>
+{% else %}
+{% if e.missing %}<div class="callout warn" role="note">{{ ui.icon('alert', 's') }}<div><b>Still missing</b><ul class="tight">{% for m in e.missing %}<li>{{ m }}</li>{% endfor %}</ul></div></div>{% endif %}
+
+<h2 class="anchor" id="hours"><span class="step-n">1</span>Measured hours against the 16</h2>
+<div class="kpis">
+  {% if h.entries %}
+    {{ ui.kpi('Logged this week', '%.1f h'|format(h.hours), (h.days|length) ~ ' day(s), ' ~ h.entries ~ ' entries', 'clock') }}
+    {{ ui.kpi('A full week at that pace' if h.projected else 'The full week', '%.1f h'|format(h.full_week), (h.against_baseline|pct) ~ ' of the 16 hours', 'trend', tone='') }}
+  {% else %}
+    {{ ui.kpi('Logged this week', '–', 'no time log yet', 'clock') }}
+  {% endif %}
+  {{ ui.kpi('Her Monday guess', ('%.0f h'|format(e.baseline.total)) if e.baseline.saved else '–', ('saved by ' ~ e.baseline.saved_by) if e.baseline.saved else 'not saved yet', 'pen') }}
+  {{ ui.kpi('The model, today', '%.1f h'|format(e.model.totals.today), (e.model.measured_share.today|pct) ~ ' measured', 'reports') }}
+</div>
+<div class="table-card static"><div class="table-scroll"><table class="fixed compact"><colgroup><col style="width:46%"><col style="width:18%"><col style="width:18%"><col style="width:18%"></colgroup>
+  <thead><tr><th>Step <span class="sub">hours a week</span></th><th class="num">Guess</th><th class="num">Logged</th><th class="num">Model</th></tr></thead><tbody>
+  {% for s in e.steps %}<tr><td>{{ s.step }}</td><td class="num">{{ '%.1f'|format(s.guess) if s.guess is not none else '–' }}</td><td class="num">{{ '%.1f'|format(s.measured) if s.measured is not none else '–' }}</td><td class="num">{{ '%.1f'|format(s.model_today) if s.model_today is not none else '–' }}</td></tr>{% endfor %}
+  </tbody></table></div></div>
+<p class="small muted">Guess: her Monday baseline. Logged: her time log this week. Model: today's hours from the model, on {{ (e.model.measured_share.today|pct) }} measured minutes.</p>
+{% if h.unknown_types %}<p class="small">Time-log types counted under Other: {{ h.unknown_types|join(', ') }}.</p>{% endif %}
+
+<h2 class="anchor" id="overrides"><span class="step-n">2</span>Override rate by lane</h2>
+<p class="small muted">Disagreements divided by the rows she reviewed. She marks only the rows she touches, so coverage is shown. Above {{ ((o.threshold or 0.15) * 100)|round|int }}% the rule is rewritten.</p>
+<div class="table-card static"><div class="table-scroll"><table class="fixed mid"><colgroup><col style="width:28%"><col style="width:14%"><col style="width:12%"><col style="width:12%"><col style="width:12%"><col style="width:12%"><col style="width:10%"></colgroup>
+  <thead><tr><th>Lane</th><th>Rules</th><th class="num">Shown</th><th class="num">Reviewed</th><th class="num">Coverage</th><th class="num">Rate</th><th><span class="sr-only">Verdict</span></th></tr></thead><tbody>
+  {% for l in o.lanes or [] %}<tr><td>{{ ui.lane(l.lane_key, l.lane) }}</td><td>{% for r in l.rules %}<span class="rule">{{ r }}</span> {% endfor %}</td><td class="num">{{ l.shown }}</td><td class="num">{{ l.reviewed }}</td><td class="num">{{ l.coverage|pct if l.coverage is not none else '–' }}</td><td class="num">{{ l.rate|pct if l.rate is not none else '–' }}</td><td>{% if l.rewrite %}<span class="pill bad">rewrite</span>{% endif %}</td></tr>{% endfor %}
+  </tbody>{% if o.total %}<tfoot><tr><th colspan="2">All lanes</th><td class="num">{{ o.total.shown }}</td><td class="num">{{ o.total.reviewed }}</td><td class="num">{{ o.total.coverage|pct if o.total.coverage is not none else '–' }}</td><td class="num">{{ o.total.rate|pct if o.total.rate is not none else '–' }}</td><td></td></tr></tfoot>{% endif %}</table></div></div>
+{% if o.rewrite_rules %}<p class="small">Rules to rewrite: {% for r in o.rewrite_rules %}<span class="rule">{{ r }}</span> {% endfor %}</p>{% endif %}
+
+<h2 class="anchor" id="check"><span class="step-n">3</span>How the Check cases closed</h2>
+{% if c.logged %}
+<div class="kpis">
+  {{ ui.kpi('Closed in a minute', c.buckets.get('closed in <=1 min', 0), 'of ' ~ c.with_minutes ~ ' with minutes', 'check') }}
+  {{ ui.kpi('Took 2–10 minutes', c.buckets.get('took 2-10 min', 0), '', 'clock') }}
+  {{ ui.kpi('Dragged', c.buckets.get('dragged (>10 min)', 0), 'over 10 minutes', 'alert', tone='bad' if c.buckets.get('dragged (>10 min)', 0) else '') }}
+  {{ ui.kpi('Quick and “no issue”', c.quick_no_issue, 'could move to Standard', 'arrow') }}
+</div>
+<div class="table-card static"><div class="table-scroll"><table><thead><tr><th>Outcome</th><th class="num">≤1 min</th><th class="num">2–10 min</th><th class="num">&gt;10 min</th></tr></thead><tbody>
+{% for oc, n in c.outcomes.items() %}<tr><td>{{ oc }}</td><td class="num">{{ n.get('closed in <=1 min', 0) }}</td><td class="num">{{ n.get('took 2-10 min', 0) }}</td><td class="num">{{ n.get('dragged (>10 min)', 0) }}</td></tr>{% endfor %}
+</tbody></table></div></div>
+<p class="small">Cases that needed a credit or reissue are a billing-quality problem, not a collections-speed one.</p>
+{% else %}<div class="card">{{ ui.empty('No Check cases logged', 'The AR Specialist fills the Check log tab in the Sheet.', 'rows') }}</div>{% endif %}
+
+<h2 class="anchor" id="decisions">The two decisions</h2>
+<p class="small muted">Separate decisions for the COO (PITCH.md). “On her measured week” applies the model's saving for each step to the hours she logged for that step. “On the 16-hour baseline” applies the model's overall saving to the 16 hours; {{ (e.model.measured_share.today|pct) }} of the model is measured, and the volume is {{ e.model.volume.per_month|round|int }} invoices a month ({{ 'measured' if e.model.volume.measured else 'assumed' }}).</p>
+<div class="grid two">
+  {% for d in e.decisions %}<div class="card">
+    <div class="card-head">{{ ui.icon('shield', 's') }}<h3>{{ d.name }}</h3>
+      {% if d.met is none %}<span class="pill">no evidence yet</span>{% elif d.met %}<span class="pill ok">gate met so far</span>{% else %}<span class="pill warn">gate not met</span>{% endif %}</div>
+    <div class="hero-facts" style="margin-top:0;grid-template-columns:repeat({{ 3 if d.on_measured is not none else 2 }},minmax(0,auto))">{% if d.on_measured is not none %}<div><b>{{ '%.1f h'|format(d.on_measured) }}</b>on her measured week</div>{% endif %}<div><b>{{ '%.1f h'|format(d.on_baseline) }}</b>on the 16-hour baseline</div><div><b>{{ '%.1f h'|format(d.hours) }}</b>modelled</div></div>
+    <p class="small" style="margin-top:10px"><b>Gate:</b> {{ d.gate }}</p>
+    <p class="small">{{ d.evidence }}</p>
+  </div>{% endfor %}
+</div>
+{% endif %}
+{% endblock %}
