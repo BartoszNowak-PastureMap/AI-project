@@ -36,3 +36,10 @@ override_rewrite_threshold,0.15,A rule overridden more often than this share of 
 escalation_phrases,legal action; lawyer; lawyers; attorney; attorneys; solicitor; solicitors; regulator; regulators; regulatory; chargeback; chargebacks; dispute the charge; {cancel|cancels|cancelling|canceling|cancelled|canceled} {our|my|the|this|} {subscription|account|contract|plan}; cancellation,Escalation phrases the sanitiser marks (Support runs it with this list); {a|b} is a choice and an empty choice makes a word optional
 monthly_invoice_count,,Invoices issued a month from QuickBooks (the VP Finance sends it). Blank: the hours model uses the ledger's count and marks the volume assumed
 shadow_week_start,,First day of the shadow week (YYYY-MM-DD). Blank: the Monday of the run's week
+collections_stage,0,"Collections stage: 0 shadow (sends nothing), 1 one-click batch, 2 auto-send. The Radar team sets it only after the COO's decision; the run holds it back while any condition fails"
+stage1_decided_by,,Who decided batch approval (stage 1): the COO
+stage1_decided_on,,Date of the COO's batch-approval decision (YYYY-MM-DD)
+stage2_decided_by,,Who decided auto-send (stage 2): the COO. A separate decision from batch approval
+stage2_decided_on,,Date of the COO's auto-send decision (YYYY-MM-DD)
+account_managers_told_on,,Date the account managers were told about auto-send (YYYY-MM-DD); required for stage 2
+collections_complaints,0,Complaints about collections messages since batch approval started; any complaint holds auto-send

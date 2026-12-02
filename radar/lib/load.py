@@ -88,6 +88,8 @@ def check_types(name, rows, types):
 SANITISED_TICKET_COLUMNS = ['ticket_id', 'created_at', 'customer_id', 'customer_name', 'category', 'priority', 'status',
                             'resolved_at', 'subject', 'body', 'sanitiser_version']
 SNIPPET_MAX = 160
+# Support's sender list (sanitise_tickets.py --senders), only once the Head of Support approves it.
+SENDER_COLUMNS = ['sender_name', 'sender_email', 'customer_id', 'tickets', 'first_ticket', 'last_ticket']
 MIN_SANITISER_MAJOR = 2   # version 2 marks citations in every spelling and escalation phrases, not single words
 
 
@@ -149,6 +151,20 @@ def read_sanitised_tickets(path):
     if long_rows:
         raise LoadError(f'{path}: {len(long_rows)} ticket bodies are longer than {SNIPPET_MAX} characters '
                         f'(first: {long_rows[0]}). This is not sanitiser output.')
+    return rows
+
+
+def read_sender_list(path):
+    """Optional. None when Support has not supplied it; refused if it carries anything but the agreed columns."""
+    if not path or not os.path.exists(path):
+        return None
+    rows = read_csv(path)
+    with open(path, newline='', encoding='utf-8') as f:
+        header = next(csv.reader(f), [])
+    if header != SENDER_COLUMNS:
+        raise LoadError(f'{path} is not the agreed sender list (columns {header[:7]}). It may hold only '
+                        f'{", ".join(SENDER_COLUMNS)}: no ticket text.')
+    check_types(os.path.basename(path), rows, dict(tickets='number', first_ticket='date', last_ticket='date'))
     return rows
 
 

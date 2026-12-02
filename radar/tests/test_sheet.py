@@ -201,7 +201,7 @@ class RoundTrip(unittest.TestCase):
         ck = read_csv(os.path.join(self.home, 'from_sheet', 'check_log.csv'))
         self.assertEqual(ck[0]['rule'], 'K2')                       # filled from the Worklist
         self.assertEqual(sorted(os.listdir(os.path.join(self.home, 'from_sheet'))),
-                         ['check_log.csv', 'config.csv', 'overrides.csv', 'time_log.csv', 'top50.csv'])
+                         ['batch_approvals.csv', 'check_log.csv', 'config.csv', 'overrides.csv', 'time_log.csv', 'top50.csv'])
 
     def test_engine_columns_protected_and_triggers_installed(self):
         prot = self.state['protections']
@@ -304,3 +304,53 @@ class Guards(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+@unittest.skipUnless(NODE, 'Node is not installed')
+class BatchApproval(unittest.TestCase):
+    """Stage 1 in the Sheet: off at stage 0; at stage 1 her name and the time go on every Standard row, once per run,
+    and the next morning run reads them back. It sends nothing."""
+
+    def test_off_at_stage_0(self):
+        state = harness(dict(home=new_home(), today='2026-10-31', activeUser=USER, steps=[
+            {'call': 'setUp'}, {'call': 'importTodaysRun'}, {'call': 'approveStandardLane'}]))
+        self.assertEqual(state['results'][2]['value'], 0)
+        self.assertTrue(any(a.startswith('Batch approval is off') for a in state['alerts']))
+        self.assertEqual(state['tabs']['Batch approvals'], [['invoice_id', 'lane', 'rule', 'amount', 'approved_by',
+                                                             'approved_at', 'run_as_of']])
+        self.assertIn(['Stage', '0: Shadow: Radar sends nothing'], state['tabs']['Daily summary'])
+
+    def test_stage_1_round_trip(self):
+        home = new_home()
+        path = os.path.join(home, 'out', 'run.json')
+        run = run_json(home)
+        run['stage'] = dict(run['stage'], effective=1, name='One-click batch')   # as if the COO had decided
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(run, f)
+        std = [r for r in read_csv(os.path.join(home, 'out', 'worklist.csv')) if r['lane_key'] == 'standard']
+        state = harness(dict(home=home, today='2026-10-31', activeUser=USER, steps=[
+            {'call': 'setUp'}, {'call': 'importTodaysRun'}, {'call': 'approveStandardLane'},
+            {'call': 'approveStandardLane'}, {'call': 'exportToRadar'}]))
+        self.assertEqual(state['errors'], [])
+        self.assertEqual(state['results'][2]['value'], len(std))
+        self.assertEqual(state['results'][3]['value'], 0)                       # once per run
+        rows = state['tabs']['Batch approvals'][1:]
+        self.assertEqual(sorted(r[0] for r in rows), sorted(r['invoice_id'] for r in std))
+        self.assertTrue(all(r[4] == USER and r[6] == '2026-10-31' for r in rows))
+        self.assertIn('batch_approvals.csv', state['results'][4]['value'])
+        from radar import run_daily
+        assert run_daily.main(['--dev', '--home', home, '--runner', 'Test']) == 0
+        a = run_json(home)['batch_approvals']
+        self.assertEqual((a['total'], a['changed']), (len(std), []))
+
+    def test_refused_without_an_account(self):
+        home = new_home()
+        path = os.path.join(home, 'out', 'run.json')
+        run = run_json(home)
+        run['stage'] = dict(run['stage'], effective=1)
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(run, f)
+        state = harness(dict(home=home, today='2026-10-31', steps=[
+            {'call': 'setUp'}, {'call': 'importTodaysRun'}, {'call': 'approveStandardLane'}]))
+        self.assertEqual(state['results'][2]['value'], 0)
+        self.assertTrue(any(a.startswith('Batch approval refused') for a in state['alerts']))

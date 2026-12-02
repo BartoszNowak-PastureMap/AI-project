@@ -134,6 +134,52 @@ def week_overrides(snapshot_rows, override_log, lane_name, start, end, threshold
                 rewrite_rules=[r['rule'] for r in rows if r['rewrite']])
 
 
+def weekly_history(snapshot_rows, override_log, lane_name, first_start, as_of, threshold=reports.OVERRIDE_REWRITE_AT,
+                   lanes=AUTO_SEND_LANES):
+    """One entry per 7-day week from first_start to as_of: the override rate on the lanes auto-send would send from.
+    The auto-send gate needs four weeks in a row under 5%."""
+    out = []
+    ws = first_start
+    while ws <= as_of:
+        we = min(ws + dt.timedelta(days=6), as_of)
+        w = week_overrides({d: r for d, r in snapshot_rows.items() if ws <= d <= we}, override_log, lane_name, ws, we,
+                           threshold)
+        sel = [l for l in w['lanes'] if l['lane_key'] in lanes]
+        rv, dg = sum(l['reviewed'] for l in sel), sum(l['disagreed'] for l in sel)
+        out.append(dict(week_start=ws.isoformat(), week_end=we.isoformat(), complete=(we - ws).days == 6,
+                        reviewed=rv, disagreed=dg, rate=dg / rv if rv else None))
+        ws += dt.timedelta(days=7)
+    return out
+
+
+def week_lead_overrides(lead_rows, override_rows, start, end, threshold=reports.OVERRIDE_REWRITE_AT):
+    """The SDR's lead overrides (from_app/lead_overrides_<name>.csv) by lead rule. The SDR sees every lead in the
+    triage list, so the rate is overrides this week / leads in the list under that rule."""
+    rule_of = {r['lead_id']: (r['rule'], r['original_lane']) for r in lead_rows}
+    shown = collections.Counter(rule_of.values())
+    latest = {}
+    for o in sorted(override_rows, key=lambda r: r.get('date', '')):
+        d = _date(o.get('date'))
+        if (d and start <= d <= end and o.get('lead_id') and o.get('lane') and (o.get('reason') or '').strip()
+                and o.get('who')):
+            latest[o['lead_id']] = dict(o, day=d.isoformat())
+    over = collections.Counter()
+    items = []
+    for lid, o in latest.items():
+        k = rule_of.get(lid, (o.get('original_rule') or '?', o.get('original_lane') or '?'))
+        over[k] += 1
+        items.append(dict(lead_id=lid, rule=k[0], lane=k[1], to_lane=o['lane'], reason=o['reason'].strip(),
+                          who=o['who'], date=o['day']))
+    rows = []
+    for k in sorted(set(shown) | set(over), key=lambda k: (k[1], k[0])):
+        n, ov = shown[k], over[k]
+        rate = ov / n if n else None
+        rows.append(dict(rule=k[0], lane=k[1], shown=n, overridden=ov, rate=rate,
+                         rewrite=rate is not None and rate > threshold))
+    return dict(rows=rows, overrides=sorted(items, key=lambda x: (x['date'], x['lead_id'])), threshold=threshold,
+                total=dict(shown=sum(shown.values()), overridden=sum(over.values())))
+
+
 def new_marks(override_log, since, until):
     """Marks dated from the previous run's date to this run's (inclusive), for the daily update."""
     out = []
@@ -277,6 +323,17 @@ def week_as_text(week):
                   for d in week['disagreements']]
     if week['skipped']:
         lines.append(f'\n{week["skipped"]} mark(s) not counted: missing verdict, name or reason.')
+    return '\n'.join(lines)
+
+
+def leads_as_text(lw):
+    lines = ['', 'LEAD OVERRIDES this week (the SDR sees every lead, so rate = overrides / leads in the list)',
+             f'{"Lane":20} {"Rule":14} {"Leads":>5} {"Overridden":>10} {"Rate":>5}']
+    for r in lw['rows']:
+        lines.append(f'{r["lane"][:20]:20} {r["rule"][:14]:14} {r["shown"]:5} {r["overridden"]:10} {_pct(r["rate"]):>5}'
+                     + ('  REWRITE' if r['rewrite'] else ''))
+    lines += [f'  {o["date"]} {o["lead_id"]} ({o["rule"]}, {o["lane"]} -> {o["to_lane"]}): {o["reason"]} ({o["who"]})'
+              for o in lw['overrides']]
     return '\n'.join(lines)
 
 

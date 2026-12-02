@@ -14,6 +14,7 @@
   <a href="#check">Check cases</a>
   <a href="#hours">Hours</a>
   <a href="#models">Model checks</a>
+  <a href="#stages">Stages</a>
   <a href="#templates">Templates</a>
   <a href="#open">Open items</a>
 </nav>
@@ -48,6 +49,16 @@
 {% for d in wk.disagreements %}<tr><td class="tnum">{{ d.date }}</td><td class="mono">{{ d.invoice_id }}</td><td><span class="rule">{{ d.rule }}</span></td><td>{{ d.lane }}{% if d.to_lane %} → {{ d.to_lane }}{% endif %}</td><td>{{ d.reason }} <span class="sub">{{ d.who }}</span></td></tr>{% endfor %}
 </tbody></table></template>{% elif not (wk.total and wk.total.reviewed) %}<p class="small muted">No marks this week yet. They come from the Overrides tab in the Sheet.</p>{% endif %}
 {% if wk.skipped %}<p class="small">{{ wk.skipped }} mark(s) not counted: missing verdict, name or reason.</p>{% endif %}
+
+{% set lw = run.week_lead_overrides or {} %}
+{% if lw.rows %}
+<h3 style="margin-top:22px">Lead overrides this week, by rule</h3>
+<p class="small muted">The SDR sees every lead in the triage list, so the rate is overrides this week divided by the leads in the list under that rule. Each override needs a reason and applies from the next run.</p>
+<div class="table-card static"><div class="table-scroll"><table class="sortable"><thead><tr><th>Lane</th><th>Rule</th><th class="num">Leads</th><th class="num">Overridden</th><th class="num">Rate</th><th data-nosort><span class="sr-only">Verdict</span></th></tr></thead><tbody>
+{% for r in lw.rows %}<tr><td>{{ r.lane }}</td><td><span class="rule">{{ r.rule }}</span></td><td class="num">{{ r.shown }}</td><td class="num">{{ r.overridden }}</td><td class="num">{{ r.rate|pct if r.rate is not none else '–' }}</td><td>{% if r.rewrite %}<span class="pill bad">rewrite</span>{% endif %}</td></tr>{% endfor %}
+</tbody></table></div></div>
+{% if lw.overrides %}<ul class="reason-list" style="margin-top:8px">{% for o in lw.overrides %}<li><span class="dot health-amber"></span><span><span class="mono">{{ o.lead_id }}</span> ({{ o.rule }}, {{ o.lane }} → {{ o.to_lane }}): {{ o.reason }} <span class="sub">{{ o.who }}, {{ o.date }}</span></span></li>{% endfor %}</ul>{% endif %}
+{% endif %}
 
 <h2 class="anchor" id="check">How the Check cases closed</h2>
 {% set cs = run.check_summary or {} %}
@@ -119,6 +130,23 @@
       {% for r in c.rows %}<tr><td><a href="{{ url_for('customer', cid=r.customer_id) }}">{{ r.name }}</a></td><td class="tnum">{{ r.churn_date }}</td><td>{{ r.churn_reason }}</td><td class="num">{{ r.seat_use|pct }}</td></tr>{% endfor %}
     </tbody></table></template>{% endif %}
   </div>
+</div>
+
+<h2 class="anchor" id="stages">Stages and sending</h2>
+{% set st = run.stage or {} %}
+<div class="card">
+  <div class="card-head">{{ ui.icon('shield', 's') }}<h3>Stage {{ st.effective or 0 }}: {{ st.name or 'Shadow: Radar sends nothing' }}</h3>
+    {% if (st.requested or 0) > (st.effective or 0) %}<span class="pill warn">Config asks for stage {{ st.requested }}</span>{% endif %}</div>
+  <p class="small muted">Batch approval (stage 1) and auto-send (stage 2) are separate COO decisions. The Radar team records each decision in the Config tab; the run then holds the stage back while any condition below fails. The send connection is not built: it is an external integration, done last, and it can only send what the allowlist permits (never Top-50, Hold, Flag, Check or VP review, never the 45-day notice).</p>
+  <div class="table-scroll"><table class="plain"><thead><tr><th>Stage</th><th>Condition</th><th>Met</th><th>Detail</th></tr></thead><tbody>
+  {% for c in st.checks or [] %}<tr><td class="num">{{ c.stage }}</td><td>{{ c.name }}</td><td>{% if c.ok %}<span class="pill ok">yes</span>{% else %}<span class="pill warn">no</span>{% endif %}</td><td class="small">{{ c.detail }}</td></tr>{% endfor %}
+  </tbody></table></div>
+  {% set hist = run.override_history or [] %}{% if hist %}
+  <h4 class="small" style="margin:16px 0 4px">Weekly override rate on what auto-send would send (Standard and card lanes)</h4>
+  <table class="plain"><thead><tr><th>Week</th><th class="num">Reviewed</th><th class="num">Overridden</th><th class="num">Rate</th></tr></thead><tbody>
+  {% for w in hist %}<tr><td class="tnum">{{ w.week_start }}{% if not w.complete %} <span class="sub">so far</span>{% endif %}</td><td class="num">{{ w.reviewed }}</td><td class="num">{{ w.disagreed }}</td><td class="num">{{ w.rate|pct if w.rate is not none else '–' }}</td></tr>{% endfor %}
+  </tbody></table>{% endif %}
+  {% set ba = run.batch_approvals or {} %}{% if ba.total %}<p class="small" style="margin-top:12px">{{ ba.total }} Standard row(s) batch-approved in the Sheet{% if ba.changed %}; no longer Standard today: {{ ba.changed|join(', ') }}{% endif %}.</p>{% endif %}
 </div>
 
 <h2 class="anchor" id="templates">Message templates</h2>

@@ -10,7 +10,7 @@ It is **read-only**: it writes nothing to HubSpot, Stripe, QuickBooks or Zendesk
 |---|---|
 | `radar/run_daily.py` | The morning run. Reads the exports and writes every view to an `out/` folder. Standard library only. |
 | `radar/worklist.py` | The collections worklist on its own, for the command line. The rules are in `radar/lib/collections_rules.py`. |
-| `radar/sanitise_tickets.py` | Support's tool. It turns the Zendesk export into 160-character redacted snippets, plus markers for cited invoices and escalation phrases. Run it with `--config <Config tab export>` to use the AR Specialist's phrase list, or with `--selftest`. |
+| `radar/sanitise_tickets.py` | Support's tool. It turns the Zendesk export into 160-character redacted snippets, plus markers for cited invoices and escalation phrases. Run it with `--config <Config tab export>` to use the AR Specialist's phrase list, or with `--selftest`. `--senders <file>` also writes the ticket sender list (no ticket text), only once the Head of Support approves it. |
 | `radar/config/` | `defaults.csv` (lane names, reminder and card days, thresholds, escalation phrases, the monthly invoice count; the Sheet's Config tab overrides them), `time_assumptions.csv` (the hours model's assumed minutes) and message templates. |
 | `radar/override_report.py`, `time_model.py`, `daily_update.py`, `shadow_week_report.py` | The shadow-week reports, each recomputed from the shared folder: overrides by rule and lane this week, the hours model, the COO's daily update draft, and the end-of-week page. `radar/check_report.py` reports the Check log on its own. |
 | `radar/lib/` | The engine: loading, identity resolution, renewals, leads, data fixes, Customer 360, matcher, reports. |
@@ -123,12 +123,21 @@ Everything goes under one "Account Radar" folder (`--home`). For development thi
 
 | Folder | Written by | Contents |
 |---|---|---|
-| `in/` | Support | `tickets_sanitised.csv`, the sanitised ticket export |
+| `in/` | Support | `tickets_sanitised.csv`, the sanitised ticket export; `ticket_senders.csv` once approved |
 | `out/` | The morning run (one writer) | One CSV per view, `run.json`, a dated worklist snapshot (the week's override report reads them), `daily_update.txt` and `shadow_week_report.txt` |
-| `from_sheet/` | The Collections Google Sheet | `overrides.csv`, `check_log.csv`, `time_log.csv`, `config.csv`, `top50.csv`, `monday_baseline.csv` |
+| `from_sheet/` | The Collections Google Sheet | `overrides.csv`, `check_log.csv`, `time_log.csv`, `config.csv`, `top50.csv`, `monday_baseline.csv`, `batch_approvals.csv` (stage 1 only) |
 | `from_app/` | Each person's web app | `lead_overrides_<name>.csv` and `fix_confirmations_<name>.csv`, one file per person |
 
 The next morning's run reads `from_sheet/` and `from_app/`. If `from_sheet/` has no copy of a file, the repo's development copies in `radar/` are used: `top50.csv`, `overrides.csv` and `check_log.csv`.
+
+## Stages: batch approval and auto-send
+
+Radar starts at stage 0 and sends nothing. Batch approval (stage 1) and auto-send (stage 2) are separate COO decisions.
+- After a decision, the Radar team records it in the Sheet's Config tab: `collections_stage`, plus the decision's `stage1_decided_by` and `stage1_decided_on` (or the stage 2 equivalents).
+- The run holds the stage back while any condition fails, and `/reports#stages` lists the conditions.
+- The send connection itself is not built. It is an external integration, done last.
+
+On the data room, `python radar/run_daily.py --dev --dev-senders` also plays Support's part for the ticket sender list.
 
 ## Production use (after the shadow-week setup)
 
@@ -146,6 +155,7 @@ The next morning's run reads `from_sheet/` and `from_app/`. If `from_sheet/` has
 | Symptom | Cause and fix |
 |---|---|
 | `ModuleNotFoundError: No module named 'flask'` | The virtual environment is not active. Re-run the activate command in step 3. |
+| Pages look unstyled, or a page shows "Internal Server Error", after the code was updated | The app is still running the old code. Stop it with `Ctrl+C` and start it again. |
 | The page says "No run found in the out/ folder yet." | Run step 4 first, or check that `--home` points at the right folder. |
 | Red banner: "not today's data" | Expected on the data room. In production, contact the morning runner. |
 | `RUN STOPPED: ... not sanitiser output` | The ticket file is the raw Zendesk export. Radar only accepts Support's sanitised file. |

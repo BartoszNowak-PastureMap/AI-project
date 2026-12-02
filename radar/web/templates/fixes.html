@@ -30,7 +30,7 @@
   <td>{{ r.suggestion }}</td>
   <td><span class="pill {{ 'ok' if s.startswith('confirmed') else 'bad' if s == 'rejected' else 'warn' }}">{{ s }}</span>
     {% if r.confirmed_by %}<span class="sub">by {{ r.confirmed_by }}</span>{% endif %}{% if r.notes %}<span class="sub">{{ r.notes }}</span>{% endif %}</td>
-  <td>{% if r.fix_type != 'unknown_sender' %}
+  <td>{% if r.fix_id != 'unknown_sender:pending' %}
     <div class="row-actions">
       <form method="post" action="{{ url_for('fix_decide') }}">
         <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="fix_id" value="{{ r.fix_id }}">

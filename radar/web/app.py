@@ -32,6 +32,7 @@ LEAD_LANES = ['Real prospect', 'Existing customer', 'Junk']
 FIX_LABELS = {'stale_contact': 'Stale billing contact', 'payer_name': 'New payer name', 'name_lead': 'Name differs: leads',
               'name_ar': 'Name differs: AR aging', 'name_ticket': 'Name differs: tickets',
               'consistency': 'Failed consistency check', 'unknown_sender': 'Unknown ticket senders'}
+PENDING_FIX = 'unknown_sender:pending'   # placeholder row until the Head of Support approves the sender list
 ALIAS_FIX_TYPES = {'payer_name', 'name_lead', 'name_ar', 'name_ticket'}
 
 
@@ -141,6 +142,10 @@ def create_app(home, runner=False, data_dir=None, dev=False, profile_path=None, 
     profile_path = profile_path or prof.default_path()
     app.secret_key = prof.secret(profile_path)
     app.config.update(RADAR_HOME=home, RUNNER=runner, DATA_DIR=data_dir, DEV=dev)
+    # In development, re-read templates when they change, so a running app never mixes cached old pages with the
+    # new stylesheet (static files are always read from disk). Python changes still need a restart.
+    app.config['TEMPLATES_AUTO_RELOAD'] = bool(dev)
+    app.jinja_env.auto_reload = bool(dev)
     app.jinja_env.filters.update(money=money, pct=pct)
     today_fn = today or dt.date.today
 
@@ -214,7 +219,7 @@ def create_app(home, runner=False, data_dir=None, dev=False, profile_path=None, 
                 collections_view=len(store.csv('worklist.csv')),
                 renewals_view=sum(1 for r in store.csv('renewals.csv') if r['health'] == 'red'),
                 leads_view=sum(1 for r in store.csv('leads.csv') if r['lane'] == 'Real prospect'),
-                fixes_view=sum(1 for r in store.csv('fixes.csv') if r['status'] == 'open' and r['fix_type'] != 'unknown_sender'))
+                fixes_view=sum(1 for r in store.csv('fixes.csv') if r['status'] == 'open' and r['fix_id'] != PENDING_FIX))
         items = [('home', 'Home', 'home'), ('collections_view', 'Collections', 'collections'),
                  ('renewals_view', 'Renewals', 'renewals'), ('leads_view', 'Leads', 'leads'),
                  ('fixes_view', 'Data fixes', 'fixes'), ('reports_view', 'Reports', 'reports')]
@@ -271,7 +276,7 @@ def create_app(home, runner=False, data_dir=None, dev=False, profile_path=None, 
         )
         lanes = lane_totals(wl)
         open_fixes = collections.Counter(f['fix_type'] for f in fixes if f['status'] == 'open'
-                                         and f['fix_type'] != 'unknown_sender')
+                                         and f['fix_id'] != PENDING_FIX)
         return render_template('home.html', mine=mine, lanes=lanes, open_fixes=open_fixes, facts=facts,
                                n_customers=sum(1 for f in facts.values() if f['status'] == 'active'),
                                at_risk=sum(1 for r in ren if r['health'] == 'red'),
@@ -331,7 +336,9 @@ def create_app(home, runner=False, data_dir=None, dev=False, profile_path=None, 
         return render_template('collections.html', rows=shown, totals=totals, ams=ams, am=am, lane=lane,
                                total_n=len(rows), total_amt=sum(float(r['amount']) for r in rows),
                                overrides=store.csv('collections_overrides.csv'),
-                               rejected=run.get('collections_overrides_rejected', []))
+                               rejected=run.get('collections_overrides_rejected', []),
+                               drafts={d['invoice_id']: d for d in store.csv('batch_drafts.csv')},
+                               approvals={a['invoice_id']: a for a in (run.get('batch_approvals') or {}).get('rows', [])})
 
     # ---------------------------------------------------------------- renewals
     @app.route('/renewals')
@@ -367,7 +374,7 @@ def create_app(home, runner=False, data_dir=None, dev=False, profile_path=None, 
         run = store.run() or {}
         return render_template('leads.html', rows=shown, lane=lane, lanes=LEAD_LANES, counts=counts,
                                pending=pending, bt=run.get('lead_backtest', {}),
-                               conv=run.get('lead_conversion', {}))
+                               fit=run.get('lead_fit', {}))
 
     @app.route('/leads/<lead_id>/override', methods=['POST'])
     def lead_override(lead_id):
@@ -419,7 +426,7 @@ def create_app(home, runner=False, data_dir=None, dev=False, profile_path=None, 
         check_csrf()
         fix_id = request.form.get('fix_id', '')
         fix = next((r for r in store.csv('fixes.csv') if r['fix_id'] == fix_id), None)
-        if not fix or fix['fix_type'] == 'unknown_sender':
+        if not fix or fix['fix_id'] == PENDING_FIX:
             abort(404)
         action, reason = request.form.get('action', ''), request.form.get('reason', '').strip()
         if action not in ('confirm', 'reject') or (action == 'reject' and not reason):

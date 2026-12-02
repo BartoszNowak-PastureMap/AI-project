@@ -125,16 +125,106 @@ def backtest(leads, verdicts):
     )
 
 
-def conversion_by_size(leads, verdicts):
-    """Historical conversion (lead -> opportunity) of real prospects, by reported size band."""
-    tally = collections.defaultdict(lambda: [0, 0])
-    for l in leads:
-        if verdicts[l['lead_id']][0] != 'Real prospect':
-            continue
-        b = l['company_size_reported']
-        tally[b][0] += 1
-        tally[b][1] += bool(l['opportunity_id'])
-    return {b: dict(leads=n, opportunities=o, rate=o / n if n else 0) for b, (n, o) in tally.items()}
+# ---------------------------------------------------------------- fit score (docs/icp.md, checked against history)
+# The ICP's attributes that leads carry. Industry is not on the lead form, so it cannot be scored.
+ICP_SIZE_FIT = {'10-19', '20-49', '50-199', '200-499', '500+'}            # "10 to 1,000 staff"
+ICP_BUYERS = {'finance director', 'head of finance', 'practice manager', 'managing partner',
+              'director of operations', 'operations manager', 'coo'}   # finance director, operations lead, ...
+ICP_COUNTRIES = {'United States', 'United Kingdom', 'Canada'}
+FIT_ATTRIBUTES = [
+    ('size', 'Company size', lambda l: l['company_size_reported'] or '', '10 to 1,000 staff',
+     lambda v: None if v == '' else v in ICP_SIZE_FIT),
+    ('buyer', 'Buyer role', lambda l: 'ICP buyer' if (l['job_title'] or '').strip().lower() in ICP_BUYERS else 'other role',
+     'finance director, practice manager, operations lead or managing partner', lambda v: v == 'ICP buyer'),
+    ('geography', 'Country', lambda l: l['country'] or '', 'United States, United Kingdom, Canada',
+     lambda v: v in ICP_COUNTRIES),
+]
+MIN_VALUE_LEADS = 100       # a value needs this many historical leads before the data can disagree with the ICP
+MIN_CELL_LEADS = 50         # a score cell needs this many, or it backs off to fewer attributes
+USE_IF_SPREAD = 0.03        # an attribute is scored only if its values' conversion differs by 3 points or more
+OPPORTUNITY_LAG_DAYS = 60   # recent leads may not have had time to become opportunities
+
+
+def _rate(rows):
+    return sum(bool(l['opportunity_id']) for l in rows) / len(rows) if rows else 0.0
+
+
+def fit_model(leads, verdicts, train_before):
+    """Conversion of real prospects created before train_before, by ICP attribute. Returns the model: per value the
+    leads, rate and what the ICP and the data each say; which attributes are scored; and the cells used to score."""
+    train = [l for l in leads if verdicts[l['lead_id']][0] == 'Real prospect' and l['created_at'][:10] < train_before]
+    overall = _rate(train)
+    attrs, used = [], []
+    for key, label, get, icp_text, icp_fit in FIT_ATTRIBUTES:
+        groups = collections.defaultdict(list)
+        for l in train:
+            groups[get(l)].append(l)
+        values = []
+        for v, rs in sorted(groups.items(), key=lambda kv: (SIZE_ORDER.index(kv[0]) if kv[0] in SIZE_ORDER else 50, kv[0])):
+            r = _rate(rs)
+            fits = icp_fit(v)
+            if len(rs) < MIN_VALUE_LEADS:
+                data = 'too few leads to say'
+            elif r >= overall * 1.15:
+                data = 'converts above average'
+            elif r <= overall * 0.85:
+                data = 'converts below average'
+            else:
+                data = 'converts about average'
+            disagree = len(rs) >= MIN_VALUE_LEADS and fits is not None and (
+                (fits and data == 'converts below average') or (not fits and data != 'converts below average'))
+            values.append(dict(value=v or 'not given', leads=len(rs), opportunities=sum(bool(l['opportunity_id']) for l in rs),
+                               rate=r, icp='fits' if fits else 'unknown' if fits is None else 'not a fit',
+                               data=data, disagrees=disagree))
+        solid = [x['rate'] for x in values if x['leads'] >= MIN_VALUE_LEADS]
+        spread = max(solid) - min(solid) if len(solid) > 1 else 0.0
+        is_used = spread >= USE_IF_SPREAD
+        if is_used:
+            used.append(key)
+        attrs.append(dict(key=key, label=label, icp=icp_text, values=values, spread=spread, used=is_used))
+    getters = {k: g for k, _, g, _, _ in FIT_ATTRIBUTES}
+    cells = collections.defaultdict(list)
+    for l in train:
+        vals = tuple(getters[k](l) for k in used)
+        for n in range(len(used) + 1):
+            cells[vals[:n]].append(l)
+    return dict(train_before=train_before, train_leads=len(train), overall=overall, attributes=attrs, used=used,
+                cells={'|'.join(k): dict(leads=len(v), rate=_rate(v)) for k, v in cells.items()})
+
+
+def fit_score(model, lead):
+    """Historical conversion of the most specific cell with enough leads, and the attributes that cell used."""
+    getters = {k: g for k, _, g, _, _ in FIT_ATTRIBUTES}
+    vals = tuple(getters[k](lead) for k in model['used'])
+    for n in range(len(vals), -1, -1):
+        c = model['cells'].get('|'.join(vals[:n]))
+        if c and (c['leads'] >= MIN_CELL_LEADS or n == 0):
+            return c['rate'], model['used'][:n]
+    return model['overall'], []
+
+
+def fit_backtest(leads, verdicts, as_of, days=365):
+    """Train on leads before the last year, score the last year's real prospects (except the most recent
+    OPPORTUNITY_LAG_DAYS) and compare conversion of the higher and lower halves by score."""
+    start = (as_of - dt.timedelta(days=days)).isoformat()
+    end = (as_of - dt.timedelta(days=OPPORTUNITY_LAG_DAYS)).isoformat()
+    model = fit_model(leads, verdicts, start)
+    test = [l for l in leads if verdicts[l['lead_id']][0] == 'Real prospect' and start <= l['created_at'][:10] < end]
+    scored = sorted(((fit_score(model, l)[0], l['lead_id'], l) for l in test), key=lambda x: -x[0])
+    half = len(scored) // 2
+    top, bottom = [x[2] for x in scored[:half]], [x[2] for x in scored[half:]]
+    quarter = [x[2] for x in scored[:len(scored) // 4]]
+    return dict(train_before=start, test_from=start, test_to=end, test_leads=len(test), used=model['used'],
+                top_half=_rate(top), bottom_half=_rate(bottom), top_quarter=_rate(quarter), all=_rate(test),
+                lift=_rate(top) / _rate(bottom) if _rate(bottom) else None)
+
+
+def fit_basis(used, lead):
+    getters = {k: (label, g) for k, label, g, _, _ in FIT_ATTRIBUTES}
+    if not used:
+        return 'Average of all real prospects.'
+    return 'Leads like this one: ' + ', '.join(f'{getters[k][0].lower()} {getters[k][1](lead) or "not given"}'
+                                               for k in used) + '.'
 
 
 def route(cfg, band):
@@ -154,8 +244,10 @@ def triage(data, cfg, identity, overrides=None):
     rules = LeadRules(data, identity)
     verdicts = rules.classify_all(data.leads)
     bt = backtest(data.leads, verdicts)
-    conv = conversion_by_size(data.leads, verdicts)
     start = (data.as_of - dt.timedelta(days=cfg.num('lead_triage_days'))).isoformat()
+    model = fit_model(data.leads, verdicts, start)
+    fit_info = dict(model, backtest=fit_backtest(data.leads, verdicts, data.as_of))
+    del fit_info['cells']
     overrides = overrides or {}
     rows = []
     for l in data.leads:
@@ -164,7 +256,7 @@ def triage(data, cfg, identity, overrides=None):
         lane, rule, reason, cid = verdicts[l['lead_id']]
         c = data.customer_by_id.get(cid) if cid else None
         band = l['company_size_reported']
-        fit = conv.get(band, {}).get('rate', 0) if lane == 'Real prospect' else ''
+        fit, fit_on = fit_score(model, l) if lane == 'Real prospect' else ('', [])
         routed, route_why = (route(cfg, band) if lane == 'Real prospect'
                              else (c['account_manager'], 'Existing customer: account manager, never sales.') if c
                              else ('Set aside', 'Junk is set aside, never deleted.'))
@@ -174,6 +266,7 @@ def triage(data, cfg, identity, overrides=None):
                    lane=lane, rule=rule, reason=reason, customer_id=cid,
                    customer_name=c['name'] if c else '', routed_to=routed, route_reason=route_why,
                    fit_score='' if fit == '' else round(fit * 100, 1),
+                   fit_basis=fit_basis(fit_on, l) if lane == 'Real prospect' else '',
                    hubspot_status=l['status'], sdr_label=l['disqualified_reason'],
                    original_lane=lane, override_by='', override_reason='', override_date='')
         o = overrides.get(l['lead_id'])
@@ -183,4 +276,4 @@ def triage(data, cfg, identity, overrides=None):
     order = {'Real prospect': 0, 'Existing customer': 1, 'Junk': 2}
     rows.sort(key=lambda r: (order.get(r['lane'], 9), -(r['fit_score'] or 0) if r['fit_score'] != '' else 0,
                              r['created_at']))
-    return rows, bt, conv
+    return rows, bt, fit_info

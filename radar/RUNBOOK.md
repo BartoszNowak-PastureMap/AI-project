@@ -60,6 +60,15 @@ For the morning runner and the Radar team. The AR Specialist only needs the READ
 
 **Development only.** The script property `RADAR_DEV_ALLOW_OLD_RUN = yes` lets the Sheet import the data room's 31 October run. The Daily summary then shows a DEVELOPMENT line. Never set it in the production Sheet.
 
+## When the COO decides on a stage (Radar team)
+
+1. **Approve the templates.** The VP Finance approves the templates the stage uses. For each one, edit its file in `radar/config/templates/`: set `status: approved`, `approved_by` and `approved_on`.
+2. **Record the decision.** In the Sheet's Config tab, set `collections_stage` and the decision's `stage1_decided_by` and `stage1_decided_on`. Auto-send is a separate decision: it needs `stage2_decided_by`, `stage2_decided_on` and `account_managers_told_on`, and four weeks under 5% overrides.
+3. **Check the stage.** The next run either moves to the new stage or says why not, in the Daily summary and `/reports#stages`. Log any complaint about a collections message in `collections_complaints`; one complaint holds auto-send.
+4. **Approve in the Sheet (stage 1).** The AR Specialist clicks Account Radar > Approve Standard lane after the import. It records her approval and sends nothing.
+
+**Ticket sender list.** Only after the Head of Support approves it, Support adds `--senders ticket_senders.csv` to the sanitiser command and puts the file in `in/` with the ticket file.
+
 ## What moves where
 
 | From | To | When | Written by |

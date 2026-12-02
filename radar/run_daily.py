@@ -29,10 +29,10 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
 
 from radar.lib import (collections_rules, customer360, datafix, leads, matcher, renewals, reports, shadow,  # noqa: E402
-                       templates, timemodel)
+                       stages, templates, timemodel)
 from radar.lib.config import Config  # noqa: E402
 from radar.lib.identity import Identity  # noqa: E402
-from radar.lib.load import Data, LoadError  # noqa: E402
+from radar.lib.load import Data, LoadError, read_sender_list  # noqa: E402
 from radar.lib.outputs import (merge_fix_confirmations, merge_lead_overrides, read_csv_if, read_many,  # noqa: E402
                                write_csv, write_json)
 
@@ -154,19 +154,48 @@ def acceptance(data, wl, facts, radar_rows, lead_bt, matcher_bt, fixes, identity
              ok=lead_bt['flagged'] == 5961 and lead_bt['flagged_with_opportunity'] == 0,
              note='Rules rebuilt from the SDR labels; precision kept at 100%. More junk is caught than the pitch '
                   'reported. Reported, not tuned.'),
+        unknown_sender_figure(fixes),
         dict(figure='Lead names that differ (fix list)', expected='64 customers',
              got=f'{sum(1 for f in fixes if f["fix_type"] == "name_lead")} customers', ok=False,
              note='Counted as leads matched by email domain whose typed company differs from the master name.'),
     ]
 
 
-def shadow_week(p, as_of, wl, cfg, overrides, check_log, time_log, ledger_per_month):
+def batch_approvals(rows, wl):
+    """The AR Specialist's one-click approvals from the Sheet (stage 1). Each is checked against today's lanes: an
+    approval for a row that is no longer Standard is listed, so nobody sends on yesterday's facts."""
+    lane = {r['invoice_id']: r['lane_key'] for r in wl}
+    latest = {}
+    for r in rows:
+        if r.get('invoice_id') and r.get('approved_by') and r.get('approved_at'):
+            latest[r['invoice_id']] = r
+    items = [dict(r, lane_now=lane.get(r['invoice_id'], 'not overdue now'),
+                  still_standard=lane.get(r['invoice_id']) == 'standard') for r in latest.values()]
+    items.sort(key=lambda r: (r['approved_at'], r['invoice_id']))
+    return dict(rows=items, total=len(items), changed=[r['invoice_id'] for r in items if not r['still_standard']])
+
+
+def unknown_sender_figure(fixes):
+    rows = [f for f in fixes if f['fix_type'] == 'unknown_sender' and f['fix_id'] != 'unknown_sender:pending']
+    if not rows:
+        return dict(figure='Unknown ticket senders', expected='471 tickets', got='not run', ok=False,
+                    note='Waits for the Head of Support to approve the sanitiser\'s sender list (no ticket text).')
+    n = sum(int(f['evidence']) for f in rows)
+    return dict(figure='Unknown ticket senders', expected='471 tickets', got=f'{n} tickets from {len(rows)} senders',
+                ok=n == 471)
+
+
+def shadow_week(p, as_of, wl, cfg, overrides, check_log, time_log, ledger_per_month, lead_rows=(), lead_overrides=()):
     """WP3: the week's overrides, the marks since the previous run, the hours model and the end-of-week page.
     Earlier days come from the dated worklist snapshots in out/; today's is the worklist just built."""
     lane_name = {k: cfg[f'lane_name_{k}'] for k in collections_rules.LANE_KEYS}
     snaps = shadow.snapshots(p['out'])
     start, week_no = shadow.week_start(as_of, cfg['shadow_week_start'])
-    rows = {d: read_csv_if(f) for d, f in snaps.items() if start <= d < as_of}
+    first = shadow.week_start(as_of, cfg['shadow_week_start'])[0] if not cfg['shadow_week_start'] else \
+        dt.date.fromisoformat(cfg['shadow_week_start'])
+    if first > as_of:
+        first = start
+    rows = {d: read_csv_if(f) for d, f in snaps.items() if first <= d < as_of}
     rows[as_of] = wl
     threshold = float(cfg['override_rewrite_threshold'])
     week = shadow.week_overrides(rows, overrides, lane_name, start, as_of, threshold)
@@ -179,7 +208,12 @@ def shadow_week(p, as_of, wl, cfg, overrides, check_log, time_log, ledger_per_mo
     hours = shadow.measured_hours(time_log, start, as_of)
     baseline = shadow.monday_baseline(read_csv_if(sheet_file(p, 'monday_baseline.csv')))
     eow = shadow.end_of_week(week, hours, baseline, reports.check_summary(check_log), model, week_no)
-    return dict(week=week, marks=marks, model=model, sensitivity=sens, eow=eow, lane_name=lane_name,
+    leads_week = shadow.week_lead_overrides(lead_rows, lead_overrides, start, as_of, threshold)
+    history = shadow.weekly_history(rows, overrides, lane_name, first, as_of, threshold)
+    std = next((l for l in week['lanes'] if l['lane_key'] == 'standard'), None)
+    stage = stages.stage_status(cfg, history, std['rate'] if std else None)
+    return dict(week=week, marks=marks, model=model, sensitivity=sens, eow=eow, lane_name=lane_name, leads_week=leads_week,
+                history=history, stage=stage,
                 previous_run=prev.isoformat() if prev else None)
 
 
@@ -200,7 +234,8 @@ def shadow_from_home(home):
     check_log = read_csv_if(sheet_file(p, 'check_log.csv', os.path.join(HERE, 'check_log.csv')))
     time_log = read_csv_if(sheet_file(p, 'time_log.csv'))
     sw = shadow_week(p, as_of, wl, cfg, overrides, check_log, time_log,
-                     run['time_summary']['ledger_invoices_per_month'])
+                     run['time_summary']['ledger_invoices_per_month'], read_csv_if(os.path.join(p['out'], 'leads.csv')),
+                     read_many(p['from_app'], 'lead_overrides'))
     sw['daily_update'] = reports.daily_update(
         wl, sw['week'], run.get('collections_overrides_rejected', []) + run.get('lead_overrides_rejected', []),
         run.get('warnings', []), run.get('config_changes', []), sw['marks'], sw['lane_name'])
@@ -217,6 +252,9 @@ def main(argv=None):
     ap.add_argument('--dev', action='store_true',
                     help='development run on the data room: allows old exports, and sanitises the data-room tickets '
                          'with Support\'s sanitiser if no sanitised file is present')
+    ap.add_argument('--dev-senders', action='store_true',
+                    help='development only: also write Support\'s sender list (sanitise_tickets.py --senders), '
+                         'which waits for the Head of Support\'s approval in production')
     ap.add_argument('--allow-stale', action='store_true', help='publish even if the exports are not from today')
     ap.add_argument('--propose-top50', action='store_true', help='write a top-50 proposal for the VP Finance and stop')
     a = ap.parse_args(argv)
@@ -232,6 +270,11 @@ def main(argv=None):
     if a.dev and not a.tickets:
         n = sanitise_for_dev(os.path.join(DATA_ROOM, 'support', 'tickets.csv'), tickets, cfg['escalation_phrases'])
         print(f'[dev] Ran Support\'s sanitiser on the data-room tickets: {n} tickets -> {tickets}')
+    if a.dev and a.dev_senders:
+        with open(os.path.join(DATA_ROOM, 'support', 'tickets.csv'), newline='', encoding='utf-8') as f:
+            sl = sanitiser().sender_list(list(csv.DictReader(f)))
+        write_csv(os.path.join(p['in'], 'ticket_senders.csv'), sl, sanitiser().SENDER_COLUMNS)
+        print(f'[dev] Wrote Support\'s sender list: {len(sl)} senders (no ticket text)')
 
     try:
         data = Data(data_dir, tickets)
@@ -289,8 +332,9 @@ def main(argv=None):
         warnings.append(f'Collections override for {r.get("invoice_id")} not applied: {r["problem"]}.')
     facts = customer360.build_facts(data, cfg)
     radar_rows, window_end = renewals.renewal_radar(data, cfg, facts)
-    lead_rows, lead_bt, conv = leads.triage(data, cfg, identity, lead_ovr)
-    fixes = datafix.build(data, identity)
+    lead_rows, lead_bt, lead_fit = leads.triage(data, cfg, identity, lead_ovr)
+    senders = read_sender_list(os.path.join(p['in'], 'ticket_senders.csv'))
+    fixes = datafix.build(data, identity, senders)
     for f in fixes:
         s = fix_state.get(f['fix_id'])
         f['status'] = s['status'] if s else 'open'
@@ -301,8 +345,12 @@ def main(argv=None):
     churn = renewals.churn_backtest(data, cfg)
     over = reports.override_summary(wl, float(cfg['override_rewrite_threshold']))
     sw = shadow_week(p, data.as_of, wl, cfg, sheet_overrides, check_log, time_log,
-                     reports.invoices_per_month(data.invoices, data.as_of))
+                     reports.invoices_per_month(data.invoices, data.as_of), lead_rows,
+                     read_many(p['from_app'], 'lead_overrides'))
     figures = acceptance(data, wl, facts, radar_rows, lead_bt, matcher_bt, fixes, identity)
+    warnings += sw['stage']['warnings']
+    drafts = stages.batch_drafts(wl, data.invoice_by_id, cfg, sw['stage']['effective'])
+    approvals = batch_approvals(read_csv_if(sheet_file(p, 'batch_approvals.csv')), wl)
 
     # Search index for the 360 search box: ids, names, standard names, learned aliases, domains.
     from radar.lib.identity import std_name
@@ -329,6 +377,8 @@ def main(argv=None):
     write_csv(os.path.join(out, 'fixes.csv'), fixes)
     write_csv(os.path.join(out, 'collections_overrides.csv'), sheet_overrides,
               ['invoice_id', 'verdict', 'lane', 'reason', 'who', 'date', 'original_lane', 'original_rule'])
+    write_csv(os.path.join(out, 'batch_drafts.csv'),
+              [dict(invoice_id=k, **v) for k, v in drafts.items()], ['invoice_id', 'template', 'draft', 'blocked'])
     write_csv(os.path.join(out, 'check_log.csv'), check_log, ['invoice_id', 'rule', 'minutes', 'outcome', 'note'])
     write_csv(os.path.join(out, 'time_log.csv'), time_log, ['date', 'type', 'minutes', 'invoice_id'])
     # Seeds for the Sheet's Config and Top-50 tabs (the Sheet uses them only while its tab is empty).
@@ -343,7 +393,7 @@ def main(argv=None):
         collections_overrides_rejected=coll_rejected, config_changes=config_changed,
         lanes=[dict(key=k, name=cfg[f'lane_name_{k}']) for k in collections_rules.LANE_KEYS],
         renewal_window_end=window_end.isoformat(), config=dict(cfg),
-        lead_backtest=lead_bt, lead_conversion=conv, lead_overrides_rejected=lead_rejected,
+        lead_backtest=lead_bt, lead_fit=lead_fit, lead_overrides_rejected=lead_rejected,
         matcher_backtest=matcher_bt, churn_backtest=dict(
             churners=len(churn), under_half=sum(1 for c in churn if c['seat_use'] is not None and c['seat_use'] < 0.5),
             red=sum(1 for c in churn if c['badge_seat_only'] == 'red'), rows=churn),
@@ -351,13 +401,16 @@ def main(argv=None):
         time_summary=reports.time_summary(time_log, reports.invoices_per_month(data.invoices, data.as_of)),
         daily_update=reports.daily_update(wl, sw['week'], coll_rejected + lead_rejected, warnings, config_changed,
                                           sw['marks'], sw['lane_name']),
-        week_overrides=sw['week'], time_model=sw['model'], time_sensitivity=sw['sensitivity'],
+        stage=sw['stage'], override_history=sw['history'], batch_approvals=approvals,
+        batch_drafts=dict(rows=len(drafts), rendered=sum(1 for d in drafts.values() if d['draft'])),
+        week_overrides=sw['week'], week_lead_overrides=sw['leads_week'], time_model=sw['model'], time_sensitivity=sw['sensitivity'],
         shadow_week=sw['eow'], previous_run=sw['previous_run'],
         acceptance=figures, templates=templates.status_table(),
     ))
     run = json.load(open(os.path.join(out, 'run.json'), encoding='utf-8'))
     for name, text in (('daily_update.txt', shadow.update_as_text(run['daily_update'], stamp)),
                        ('shadow_week_report.txt', shadow.eow_as_text(sw['eow']) + '\n\n' + shadow.week_as_text(sw['week'])
+                        + '\n' + shadow.leads_as_text(sw['leads_week'])
                         + '\n\n' + timemodel.as_text(sw['model']))):
         with open(os.path.join(out, name), 'w', encoding='utf-8') as f:
             f.write(text + '\n')

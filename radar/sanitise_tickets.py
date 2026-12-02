@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """Run by SUPPORT on a Zendesk export before anything goes to Finance.
 Usage: python3 radar/sanitise_tickets.py zendesk_export.csv tickets_for_finance.csv [--config config.csv]
+                                          [--senders ticket_senders.csv]
        python3 radar/sanitise_tickets.py --selftest
+
+--senders (only once the Head of Support approves it, WP8): also writes one row per ticket sender with
+sender name, email, customer ID, ticket count and first and last ticket date. No ticket text, subject or ID.
+It goes to the Sales Ops Analyst, who keeps the contact list, for the "unknown ticket senders" data fixes.
 
 Principle: minimise first, redact second.
 - Full ticket text never leaves support. Finance gets a 160-character snippet only.
@@ -96,6 +101,26 @@ def sanitise_row(t, esc=None, version=None):
             'subject': redact(t['subject'] or '')[:100], 'body': snippet + marks, 'sanitiser_version': version}
 
 
+SENDER_COLUMNS = ['sender_name', 'sender_email', 'customer_id', 'tickets', 'first_ticket', 'last_ticket']
+
+
+def sender_list(tickets):
+    """One row per (sender email, customer): who wrote in and how often. Nothing from the ticket text."""
+    by = {}
+    for t in tickets:
+        email = (t.get('requester_email') or '').strip().lower()
+        if not email:
+            continue
+        k = (email, t.get('customer_id') or '')
+        r = by.setdefault(k, {'sender_name': (t.get('requester_name') or '').strip(), 'sender_email': email,
+                              'customer_id': k[1], 'tickets': 0, 'first_ticket': t['created_at'][:10],
+                              'last_ticket': t['created_at'][:10]})
+        r['tickets'] += 1
+        r['first_ticket'] = min(r['first_ticket'], t['created_at'][:10])
+        r['last_ticket'] = max(r['last_ticket'], t['created_at'][:10])
+    return [by[k] for k in sorted(by)]
+
+
 def phrases_from_config(path):
     """The escalation_phrases row of the Sheet's Config tab (key,value,...), if present."""
     with open(path, newline='', encoding='utf-8') as f:
@@ -140,13 +165,21 @@ def selftest():
 if __name__ == '__main__':
     args = sys.argv[1:]
     if args == ['--selftest']: sys.exit(0 if selftest() else 1)
-    config = None
+    config = senders = None
     if '--config' in args:
         i = args.index('--config'); config = args[i + 1]; del args[i:i + 2]
+    if '--senders' in args:
+        i = args.index('--senders'); senders = args[i + 1]; del args[i:i + 2]
     if len(args) != 2: sys.exit(__doc__)
     text = (phrases_from_config(config) if config else None) or DEFAULT_PHRASES
     esc, version = compile_phrases(text), f'{VERSION}/{phrases_id(text)}'
-    rows = [sanitise_row(t, esc, version) for t in csv.DictReader(open(args[0], newline='', encoding='utf-8'))]
+    raw = list(csv.DictReader(open(args[0], newline='', encoding='utf-8')))
+    rows = [sanitise_row(t, esc, version) for t in raw]
     with open(args[1], 'w', newline='', encoding='utf-8') as f:
         w = csv.DictWriter(f, fieldnames=COLUMNS); w.writeheader(); w.writerows(rows)
     print(f'{len(rows)} tickets written to {args[1]} (snippet only, markers added, version {version})')
+    if senders:
+        sl = sender_list(raw)
+        with open(senders, 'w', newline='', encoding='utf-8') as f:
+            w = csv.DictWriter(f, fieldnames=SENDER_COLUMNS); w.writeheader(); w.writerows(sl)
+        print(f'{len(sl)} senders written to {senders} (name, email, customer ID, counts; no ticket text)')

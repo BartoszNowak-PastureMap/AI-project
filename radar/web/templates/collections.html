@@ -6,6 +6,7 @@
 {% endcall %}
 
 <div class="callout info">{{ ui.icon('info', 's') }}<span>The AR Specialist records agree, disagree and overrides in the Collections Google Sheet. They show here after the next morning run, next to what the rule said.</span></div>
+{% set st = run.stage or {} %}{% if st.effective %}<div class="callout override">{{ ui.icon('shield', 's') }}<span><b>Stage {{ st.effective }}:</b> {{ st.name }}. {% set ba = run.batch_approvals or {} %}{{ ba.total or 0 }} Standard row(s) approved in the Sheet{% if ba.changed %}; {{ ba.changed|length }} of them are no longer Standard today: do not send those ({{ ba.changed|join(', ') }}){% endif %}.</span></div>{% endif %}
 
 {% if rejected %}
 <div class="callout bad">{{ ui.icon('alert', 's') }}<div><b>{{ rejected|length }} override{{ 's' if rejected|length != 1 }} not applied.</b> Fix {{ 'them' if rejected|length != 1 else 'it' }} in the Sheet's Overrides tab:
@@ -69,6 +70,9 @@
       </dl>
       <div class="detail-block"><h3>Why it is in this lane</h3><p>{{ r.why }}</p></div>
       <div class="detail-block"><h3>Next action</h3><p>{{ r.action }}</p></div>
+      {% set dr = drafts.get(r.invoice_id) %}{% if dr %}<div class="detail-block"><h3>Batch draft <span class="mono small">{{ dr.template }}</span></h3>
+        {% if dr.draft %}<pre class="plain-text">{{ dr.draft }}</pre><p class="small muted">She reads it and sends it herself. Radar sends nothing.</p>{% else %}<p class="small">{{ dr.blocked }}</p>{% endif %}</div>{% endif %}
+      {% set ap = approvals.get(r.invoice_id) %}{% if ap %}<p class="small"><span class="pill ok">batch-approved</span> {{ ap.approved_by }}, {{ ap.approved_at }}</p>{% endif %}
     </template></td>
 </tr>{% endfor %}
 </tbody></table></div></div>

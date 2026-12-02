@@ -155,7 +155,7 @@ const triggers = [];
 const context = {
   SpreadsheetApp, DriveApp, MimeType: { CSV: 'text/csv' },
   Utilities: { parseCsv, formatDate: (d, tz, fmt) => (fmt.indexOf('HH') >= 0 ? plan.today + ' 06:30' : plan.today) },
-  Session: { getScriptTimeZone: () => 'UTC', getActiveUser: () => ({ getEmail: () => '' }) },
+  Session: { getScriptTimeZone: () => 'UTC', getActiveUser: () => ({ getEmail: () => plan.activeUser || '' }) },
   PropertiesService: { getScriptProperties: () => ({ getProperty: k => (props.has(k) ? props.get(k) : null), setProperty: (k, v) => props.set(k, v) }) },
   LockService: { getDocumentLock: () => ({ waitLock() {}, releaseLock() {} }) },
   ScriptApp: {

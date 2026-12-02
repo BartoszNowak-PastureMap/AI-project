@@ -14,7 +14,7 @@
 
 var TAB = {
   readme: 'README', worklist: 'Worklist', overrides: 'Overrides', check: 'Check log', time: 'Time log',
-  config: 'Config', top50: 'Top-50', monday: 'Monday', summary: 'Daily summary'
+  config: 'Config', top50: 'Top-50', monday: 'Monday', summary: 'Daily summary', batch: 'Batch approvals'
 };
 
 // Engine columns on the Worklist tab, in order: [field in worklist_<date>.csv, header she sees]. Protected.
@@ -36,6 +36,9 @@ var TIME_FIELDS = ['date', 'type', 'minutes', 'invoice_id', 'top50', 'disputed',
 var CONFIG_FIELDS = ['key', 'value', 'description'];
 var TOP50_FIELDS = ['customer_id', 'name', 'rank', 'arr', 'confirmed_by', 'confirmed_on'];
 var BASELINE_FIELDS = ['step', 'hours', 'saved_by', 'saved_on'];
+// Stage 1 (one-click batch), only after the COO's decision: one row per Standard invoice she approved.
+var BATCH_FIELDS = ['invoice_id', 'lane', 'rule', 'amount', 'approved_by', 'approved_at', 'run_as_of'];
+var BATCH_LANE = 'standard';
 
 // Same vocabulary as radar/check_report.py (a test keeps them equal).
 var CHECK_OUTCOMES = ['no issue - chased', 'already paid', 'credit or reissue done', 'credit or reissue needed',
@@ -54,7 +57,7 @@ var MONDAY_TEST_COLS = ['Invoice', 'Lane', 'Rule', 'Why it is in this lane', 'Ag
 var EXPORTS = [
   [TAB.overrides, 'overrides.csv', OVERRIDE_FIELDS], [TAB.check, 'check_log.csv', CHECK_FIELDS],
   [TAB.time, 'time_log.csv', TIME_FIELDS], [TAB.config, 'config.csv', CONFIG_FIELDS],
-  [TAB.top50, 'top50.csv', TOP50_FIELDS]
+  [TAB.top50, 'top50.csv', TOP50_FIELDS], [TAB.batch, 'batch_approvals.csv', BATCH_FIELDS]
 ];
 
 // ------------------------------------------------------------------ pure helpers (no Google services)
@@ -147,6 +150,13 @@ function laneTotals(rows, lanes) {
   return lanes.map(function (l) { return t[l.key]; }).filter(function (x) { return x.n; });
 }
 
+/** Standard rows of today's run not yet approved for this run. rows: worklist records; done: approval records. */
+function batchCandidates(rows, done, runAsOf) {
+  var seen = {};
+  done.forEach(function (d) { if (d.run_as_of === runAsOf) seen[d.invoice_id] = true; });
+  return rows.filter(function (r) { return r.lane_key === BATCH_LANE && !seen[r.invoice_id]; });
+}
+
 function columnLetter(n) {
   var s = '';
   while (n > 0) { var m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); }
@@ -164,6 +174,8 @@ function onOpen() {
   SpreadsheetApp.getUi().createMenu('Account Radar')
     .addItem('Import today\'s run', 'importTodaysRun')
     .addItem('Export to Radar now', 'exportToRadar')
+    .addSeparator()
+    .addItem('Approve Standard lane (stage 1 only)', 'approveStandardLane')
     .addSeparator()
     .addItem('Save Monday baseline', 'saveBaseline')
     .addItem('Set up tabs and triggers', 'setUp')
@@ -216,6 +228,11 @@ function setUp() {
   ensureHeader_(ensureTab_(ss, TAB.top50), TOP50_FIELDS);
   setUpMonday_(ensureTab_(ss, TAB.monday));
   ensureTab_(ss, TAB.summary);
+  var ba = ensureTab_(ss, TAB.batch); ensureHeader_(ba, BATCH_FIELDS);
+  if (!ba.getProtections(SpreadsheetApp.ProtectionType.SHEET).length) {
+    // Written by the menu item, which runs as her, so this is a warning rather than a lock.
+    ba.protect().setDescription('Batch approvals: written by Account Radar > Approve Standard lane.').setWarningOnly(true);
+  }
   var handlers = ScriptApp.getProjectTriggers().map(function (t) { return t.getHandlerFunction(); });
   if (handlers.indexOf('exportToRadar') < 0) ScriptApp.newTrigger('exportToRadar').timeBased().atHour(6).nearMinute(30).everyDays(1).create();
   if (handlers.indexOf('onSheetEdit') < 0) ScriptApp.newTrigger('onSheetEdit').forSpreadsheet(ss).onEdit().create();
@@ -245,6 +262,8 @@ function importTodaysRun() {
   }
   var laneNames = run.lanes.map(function (l) { return l.name; });
   PropertiesService.getScriptProperties().setProperty('RADAR_LANE_NAMES', JSON.stringify(laneNames));
+  PropertiesService.getScriptProperties().setProperty('RADAR_STAGE', String((run.stage && run.stage.effective) || 0));
+  PropertiesService.getScriptProperties().setProperty('RADAR_RUN_AS_OF', run.as_of);
   writeWorklist_(ws, rows, laneNames);
   seedIfEmpty_(ss, TAB.config, CONFIG_FIELDS, out, 'config_in_use.csv');
   seedIfEmpty_(ss, TAB.top50, TOP50_FIELDS, out, 'top50_in_use.csv');
@@ -287,6 +306,8 @@ function writeSummary_(sh, run, rows, devOld) {
   var lines = [['Daily summary', ''], ['Data as of', run.as_of], ['Run at', run.run_at], ['Morning runner', run.runner],
                ['Imported', nowStamp_()]];
   if (devOld) lines.push(['DEVELOPMENT', 'Old data allowed by RADAR_DEV_ALLOW_OLD_RUN. Never set this in production.']);
+  var st = run.stage || { effective: 0, name: 'Shadow: Radar sends nothing' };
+  lines.push(['Stage', st.effective + ': ' + st.name]);
   lines.push(['', ''], ['Lane', 'Invoices · amount']);
   var total = 0, n = 0;
   laneTotals(rows, run.lanes).forEach(function (t) { lines.push([t.name, t.n + ' · $' + Math.round(t.amount).toLocaleString('en-US')]); total += t.amount; n += t.n; });
@@ -419,6 +440,48 @@ function baselineRows_() {
 
 // ------------------------------------------------------------------ export (06:30 trigger and menu)
 
+// ------------------------------------------------------------------ stage 1: one-click batch
+
+/**
+ * Stamps her name and the time on every Standard row of today's run, in the Batch approvals tab. Works only when the
+ * imported run is at stage 1 or above, which needs the COO's recorded decision and approved templates. It sends
+ * nothing: she still sends each reminder (the Gmail-draft connection is built last).
+ */
+function approveStandardLane() {
+  var ss = SpreadsheetApp.getActive(), ui = SpreadsheetApp.getUi(), props = PropertiesService.getScriptProperties();
+  var stage = Number(props.getProperty('RADAR_STAGE') || 0), asOf = props.getProperty('RADAR_RUN_AS_OF') || '';
+  if (stage < 1) {
+    ui.alert('Batch approval is off', 'Today\'s run is at stage ' + stage + '. Batch approval starts only after the COO ' +
+             'decides on it and the reminder templates are approved; the Daily summary lists what is missing.', ui.ButtonSet.OK);
+    return 0;
+  }
+  var who = Session.getActiveUser().getEmail();
+  if (!who) { ui.alert('Batch approval refused', 'Google did not reveal your account, so the approval cannot be stamped.', ui.ButtonSet.OK); return 0; }
+  var ws = ss.getSheetByName(TAB.worklist);
+  if (!ws || ws.getLastRow() < 2) { ui.alert('Nothing to approve', 'Import today\'s run first.', ui.ButtonSet.OK); return 0; }
+  var rows = ws.getRange(2, 1, ws.getLastRow() - 1, ENGINE_COLS.length).getDisplayValues().map(function (g) {
+    var o = {}; ENGINE_COLS.forEach(function (c, j) { o[c[0]] = g[j]; }); return o;
+  });
+  var ba = ensureTab_(ss, TAB.batch); ensureHeader_(ba, BATCH_FIELDS);
+  var todo = batchCandidates(rows, tabRecords_(ba, BATCH_FIELDS), asOf);
+  if (!todo.length) { ui.alert('Nothing to approve', 'Every Standard row of the ' + asOf + ' run is already approved.', ui.ButtonSet.OK); return 0; }
+  var total = todo.reduce(function (t, r) { return t + Number(r.amount || 0); }, 0);
+  var ok = ui.alert('Approve the Standard lane', 'Approve ' + todo.length + ' Standard reminder(s), $' + Math.round(total).toLocaleString('en-US') +
+                    ', from the ' + asOf + ' run? Your name and the time are recorded on each.', ui.ButtonSet.YES_NO);
+  if (ok !== ui.Button.YES) return 0;
+  var lock = LockService.getDocumentLock();
+  lock.waitLock(10000);
+  try {
+    var at = nowStamp_(), r0 = ba.getLastRow() + 1;
+    ba.getRange(r0, 1, todo.length, BATCH_FIELDS.length).setNumberFormat('@');
+    ba.getRange(r0, 1, todo.length, BATCH_FIELDS.length).setValues(todo.map(function (r) {
+      return [r.invoice_id, r.lane, r.rule, r.amount, who, at, asOf].map(safeCell);
+    }));
+  } finally { lock.releaseLock(); }
+  ss.toast(todo.length + ' Standard row(s) approved by ' + who + '.', 'Account Radar', 8);
+  return todo.length;
+}
+
 function exportToRadar() {
   var ss = SpreadsheetApp.getActive(), dest = subFolder_('from_sheet'), done = [];
   EXPORTS.forEach(function (x) {
@@ -542,6 +605,7 @@ function writeReadme_(sh) {
     ['Config: lane names, reminder and card days, the escalation phrases. Values are checked by the run; refused values are listed in Daily summary.'],
     ['Top-50: the VP Finance\'s list. She fills confirmed_by and confirmed_on.'],
     ['Monday: your baseline guess (locked once saved) and the five-invoice test.'],
+    ['Batch approvals: only from stage 1, after the COO decides. Account Radar > Approve Standard lane stamps your name and the time on every Standard row. It sends nothing.'],
     ['At 06:30 these tabs are exported to the Account Radar folder for the next morning run. Export to Radar now does the same at any time.'],
     ['Sharing: Finance and the Radar team only. Never "publish to web" or "anyone with the link".'],
     ['Morning runbook (about 15 minutes): see radar/RUNBOOK.md. If an input is late, the runner messages the COO.']

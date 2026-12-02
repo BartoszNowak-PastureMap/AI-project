@@ -465,6 +465,24 @@ What changed and what was added:
   - A size band that straddles 200 is flagged for the SDR.
 - **SDR control.** Junk is set aside and never deleted (the tool is read-only anyway). The SDR can override any flag on `/leads`. An override needs a reason, is stamped with name and date, and survives the next run. The weekly override report covers lead rules too.
 
+**Status, 2 December 2026:** built in the initial application. It has now been checked against this section and the gaps closed. Tests are in `radar/tests/test_leads_fixes.py`.
+- **Junk rules.**
+  - 6,130 leads flagged, with 100% precision against the SDR's labels, 98.8% of junk caught, and no flagged lead with an opportunity.
+  - The pitch says 5,961. We caught more at the same precision. Reported, not tuned.
+- **Fit score (rebuilt).** It now uses the ICP's attributes that the lead form carries: size, buyer role and country. Industry is not on the form.
+  - Each value's historical conversion is shown beside what the ICP says.
+  - An attribute is scored only if the data separates its values by 3 points or more. Each lead shows the basis of its score.
+  - Training uses only leads created before the triage window.
+- **Where the data and the ICP disagree.**
+  - 10–19 staff fit the ICP but convert at 1.6%, against 8.3% overall.
+  - The ICP's buyer roles convert no better than other roles (8.7% against 7.9%).
+  - Country makes no difference.
+  - So only company size is scored. The page highlights each disagreement.
+- **Fit back-test.** Trained on leads before 31 October 2025 and tested on the year after, excluding the last 60 days. The higher-scoring half converted at 13.1% and the lower half at 2.9%.
+- **Lead overrides.** They are now in the weekly override report (`override_report.py`, `/reports`), by lead rule. The SDR sees every lead, so the rate is overrides divided by the leads in the list.
+  - A test shows an override survives two morning runs, and that the original lane and rule stay on the row.
+- **Routing.** Tests cover the 200-staff split, a band that straddles it, and a missing size.
+
 ### WP8. Data fix list (build hour 6)
 
 **The `/fixes` page in the web app, with a CSV download, one row per fix:**
@@ -482,6 +500,18 @@ What changed and what was added:
 - They are used for **receipt matching** only after a second person confirms them. A wrong alias would put money on the wrong customer.
 
 **Decision needed from the Head of Support.** Sender names and emails come from the full ticket export, which the sanitiser currently drops. We propose that the sanitiser writes a second file containing sender name, email, customer ID and ticket count, with no ticket text. This goes to the Sales Ops Analyst, who already maintains contacts. Until it is approved, this fix type is left out.
+
+**Status, 2 December 2026:** built in the initial application and checked against this section.
+- **Figures.**
+  - Stale billing contacts: 52, of which 40 are at active customers.
+  - Payer name variants: 352.
+  - Lead names that differ: 45 customers against the pitch's 64. These are leads matched by email domain whose typed company differs from the master name. Reported, not tuned.
+- **Unknown ticket senders (new, waiting for approval).**
+  - The sanitiser has an opt-in `--senders` output. It writes one row per sender: name, email, customer ID, ticket count, first and last ticket date. No ticket text, subject or ID.
+  - The loader refuses the file if it has any other column. With the file in `in/ticket_senders.csv`, each sender not in the contact list becomes a fix. Each fix suggests adding the sender, or flags a domain that belongs to another customer.
+  - On the data room this gives 471 tickets, as in the pitch. Development runs produce it with `run_daily.py --dev --dev-senders`.
+  - Until the Head of Support approves it, the fix list keeps a single "waiting for approval" row, and the acceptance figure says "not run".
+- **Feedback loop.** Covered by the existing tests: one confirmation for search and leads, two for receipt matching.
 
 ### WP9. After the shadow week (only on the COO's decisions)
 
@@ -508,6 +538,26 @@ What changed and what was added:
 | Day-120 help note | Awaiting Finance approval | Text as agreed. Its last sentence is re-checked against what the VP Finance says a write-off does. |
 | Day-8 and day-30 notes | Not written | VP Finance to write. |
 | 45-day "FINAL NOTICE" | Never renders | Set to `never_render: true`. |
+
+**Status, 2 December 2026:** the parts that need no external service are built and switched off. Stage 0 stays in force until the COO's decisions are recorded. Gmail drafts and any sending are the external integration, done last (see "External services come last").
+- **Stage switch.**
+  - New Config settings: `collections_stage` (default 0, allowed 0 to 2), `stage1_decided_by/on`, `stage2_decided_by/on`, `account_managers_told_on` and `collections_complaints`.
+  - `radar/lib/stages.py` holds the requested stage back to the highest stage whose conditions all hold. Each failed condition goes to the run warnings and to `/reports#stages`.
+  - Stage 1 needs the COO's decision, approved 7- and 21-day templates, and a Standard-lane override rate under the line this week.
+  - Stage 2 also needs its own COO decision, four weeks in a row under 5% on the lanes it would send from, no complaints, every allowlisted template approved, and the account managers told.
+  - Stage 2 cannot skip stage 1.
+- **Weekly history.** `shadow.weekly_history` gives one row per week from `shadow_week_start` with the override rate on the Standard and card lanes. The auto-send gate reads it.
+- **Send allowlist.**
+  - `stages.may_send()` is the only gate a future send connection may use. It allows only four pairs: (Standard, 7-day reminder), (card, day-8 note), (card, day-30 note) and (not yet due, courtesy reminder).
+  - It refuses Top-50, Hold, Flag, Check, VP review, Likely paid and Wait in code. It also refuses every template that is not approved, and the 45-day notice always.
+  - A test also checks that no Radar module and no Apps Script mentions a mail API.
+- **Templates.** The company's courtesy, 7-day and 21-day reminders are copied from the template library as `draft`. The 7-day one is flagged as unrevised since 2021. None renders until the VP Finance approves it.
+- **Batch approval (stage 1).**
+  - From stage 1, the run writes `out/batch_drafts.csv`: the rendered 7- or 21-day draft for each Standard row, or why it is blocked. The collections side panel shows it.
+  - The Sheet has a new menu item, Account Radar > Approve Standard lane. It works only when the imported run is at stage 1 or above, and asks for confirmation. It stamps her Google account and the time on every Standard row of that run, once, in a new Batch approvals tab exported as `batch_approvals.csv`.
+  - The next run lists any approved invoice that is no longer Standard, so nobody sends on yesterday's facts.
+  - It sends nothing: she still sends each reminder.
+- **Not built (external, last):** Gmail drafts through Apps Script (check that the Workspace admin allows the Gmail scope first), the send connection for stage 2, and the courtesy reminder's list of invoices not yet due.
 
 ### WP10. Modern visual design (day 3, before the first users)
 

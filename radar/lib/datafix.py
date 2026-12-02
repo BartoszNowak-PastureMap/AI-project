@@ -131,15 +131,42 @@ def consistency(data):
     return out
 
 
-def unknown_senders_placeholder():
-    return _fix('unknown_sender', 'pending', '', '',
-                'Ticket senders not in the contacts list (the pitch counts 471 tickets).',
-                'Left out until the Head of Support approves a sender-list file from the sanitiser '
-                '(sender name, email, customer ID, ticket count; no ticket text).')
+def unknown_senders(data, identity, senders):
+    """Ticket senders not in the contact list, from Support's sender list. One fix per sender.
+    Without the list (not yet approved by the Head of Support) a single placeholder row says so."""
+    if senders is None:
+        return [_fix('unknown_sender', 'pending', '', '',
+                     'Ticket senders not in the contacts list (the pitch counts 471 tickets).',
+                     'Left out until the Head of Support approves a sender-list file from the sanitiser '
+                     '(sender name, email, customer ID, ticket count; no ticket text).')]
+    known = {(c['email'] or '').strip().lower() for c in data.contacts}
+    out = []
+    for s in senders:
+        email = s['sender_email'].strip().lower()
+        if email in known:
+            continue
+        c = data.customer_by_id.get(s['customer_id'])
+        by_domain = identity.resolve_email(email)
+        n = int(float(s['tickets']))
+        when = s['first_ticket'] if s['first_ticket'] == s['last_ticket'] else f'{s["first_ticket"]} to {s["last_ticket"]}'
+        if c and by_domain == c['customer_id']:
+            sug = f'Add {s["sender_name"] or email} as a contact of {c["name"]}: the email domain matches its website.'
+        elif c and by_domain:
+            other = data.customer_by_id[by_domain]['name']
+            sug = (f'Check first: Zendesk files the ticket under {c["name"]}, but the domain belongs to {other}.')
+        elif c:
+            sug = (f'Check with the account manager whether {s["sender_name"] or email} works for {c["name"]}: '
+                   f'the email domain is not the customer\'s website.')
+        else:
+            sug = 'Zendesk has no customer on the ticket: identify the sender.'
+        cid = c['customer_id'] if c else (by_domain or '')
+        name = c['name'] if c else (data.customer_by_id[by_domain]['name'] if by_domain else '')
+        out.append(_fix('unknown_sender', email, cid, name,
+                        f'{s["sender_name"] or "Unnamed sender"} <{email}> wrote {n} ticket(s) ({when}) and is not in '
+                        f'the contacts list.', sug, str(n)))
+    return out
 
 
-def build(data, identity):
-    rows = (stale_billing_contacts(data) + new_payer_names(data, identity) + name_mismatches(data, identity)
-            + consistency(data))
-    rows.append(unknown_senders_placeholder())
-    return rows
+def build(data, identity, senders=None):
+    return (stale_billing_contacts(data) + new_payer_names(data, identity) + name_mismatches(data, identity)
+            + consistency(data) + unknown_senders(data, identity, senders))

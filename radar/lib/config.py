@@ -18,7 +18,10 @@ ORDERED_DAYS = [
 ]
 FRACTIONS = {'seat_use_low', 'override_rewrite_threshold'}
 # Settings that may stay blank until someone supplies them.
-OPTIONAL = {'monthly_invoice_count': 'count', 'shadow_week_start': 'date'}
+OPTIONAL = {'monthly_invoice_count': 'count', 'shadow_week_start': 'date', 'stage1_decided_by': 'text',
+            'stage1_decided_on': 'date', 'stage2_decided_by': 'text', 'stage2_decided_on': 'date',
+            'account_managers_told_on': 'date'}
+RANGES = {'collections_stage': (0, 2)}
 
 
 def _read(path):
@@ -68,6 +71,8 @@ class Config(dict):
         kind = OPTIONAL.get(key)
         if kind and not value:
             return None
+        if kind == 'text':
+            return None
         if kind == 'count':
             return None if value.isdigit() and int(value) > 0 else 'must be a whole number above 0'
         if kind == 'date':
@@ -86,6 +91,8 @@ class Config(dict):
                 return 'must be between 0 and 1'
             if key not in FRACTIONS and (f < 0 or not f.is_integer()):
                 return 'must be a whole number of 0 or more'
+            if key in RANGES and not RANGES[key][0] <= f <= RANGES[key][1]:
+                return f'must be from {RANGES[key][0]} to {RANGES[key][1]}'
         if key == 'escalation_phrases' and value.count('{') != value.count('}'):
             return 'has unbalanced braces'
         return None

@@ -46,7 +46,7 @@
         <dt>Company</dt><dd>{{ r.company }}{% if r.size %} · {{ r.size }} staff{% endif %}</dd>
         <dt>Created</dt><dd>{{ r.created_at }}</dd>
         <dt>Form</dt><dd>{{ r.source_form or '–' }}</dd>
-        <dt>Fit score</dt><dd>{{ r.fit_score ~ '%' if r.fit_score != '' else '–' }}</dd>
+        <dt>Fit score</dt><dd>{{ r.fit_score ~ '%' if r.fit_score != '' else '–' }}{% if r.fit_basis %} <span class="sub">{{ r.fit_basis }}</span>{% endif %}</dd>
         <dt>Routed to</dt><dd>{{ r.routed_to }}<br><span class="muted">{{ r.route_reason }}</span></dd>
       </dl>
       <div class="detail-block"><h3>Reason</h3><p>{{ r.reason }}</p></div>
@@ -74,14 +74,17 @@
     </tbody></table>
   </div>
   <div class="card">
-    <div class="card-head"><h3>Fit score by company size</h3></div>
-    <p class="small muted">The historical lead-to-opportunity rate of real prospects in the same reported size band.</p>
-    {% set maxrate = (conv.values()|map(attribute='rate')|max) if conv else 0 %}
-    <table class="plain"><thead><tr><th>Size band</th><th class="num">Leads</th><th class="num">Opps</th><th class="num">Rate</th><th data-nosort style="width:35%"><span class="sr-only">Bar</span></th></tr></thead><tbody>
-    {% for b in ['1-9','10-19','20-49','50-199','200-499','500+',''] %}{% set c = conv.get(b) %}{% if c %}<tr><td>{{ b or 'not given' }}</td><td class="num">{{ c.leads }}</td><td class="num">{{ c.opportunities }}</td><td class="num">{{ '%.1f'|format(c.rate * 100) }}%</td>
-      <td><div class="sharebar" style="height:8px;margin:6px 0 0"><span class="lane-check" style="flex:{{ c.rate }}"></span><span style="flex:{{ maxrate - c.rate }};background:transparent"></span></div></td></tr>{% endif %}{% endfor %}
+    <div class="card-head"><h3>Fit score: the ICP checked against history</h3></div>
+    {% set fb = fit.backtest or {} %}
+    <p class="small muted">Historical lead-to-opportunity rate of real prospects created before {{ fit.train_before }} ({{ '{:,}'.format(fit.train_leads or 0) }} leads, {{ '%.1f'|format((fit.overall or 0) * 100) }}% overall), by each ICP attribute the lead form carries. Industry is not on the form. An attribute is scored only if the data separates its values.</p>
+    {% for a in fit.attributes or [] %}
+    <h4 class="small" style="margin:14px 0 4px">{{ a.label }} <span class="pill {{ 'ok' if a.used else '' }}">{{ 'scored' if a.used else 'not scored: no difference in the data' }}</span></h4>
+    <table class="plain"><thead><tr><th>Value</th><th class="num">Leads</th><th class="num">Rate</th><th>ICP says</th><th>Data says</th></tr></thead><tbody>
+    {% for v in a['values'] %}<tr><td>{{ v.value }}</td><td class="num">{{ '{:,}'.format(v.leads) }}</td><td class="num">{{ '%.1f'|format(v.rate * 100) }}%</td><td>{{ v.icp }}</td><td>{% if v.disagrees %}<span class="pill warn">{{ v.data }}</span>{% else %}{{ v.data }}{% endif %}</td></tr>{% endfor %}
     </tbody></table>
-    <p class="small muted">The ICP document (April 2025) targets 10 to 1,000 staff. Where this table disagrees with it, for example at the small end, the fit score follows the data.</p>
+    {% endfor %}
+    {% if fb.test_leads %}<p class="small" style="margin-top:12px"><b>Back-test.</b> Scored with only the leads before {{ fb.train_before }}, the higher-scoring half of the {{ '{:,}'.format(fb.test_leads) }} real prospects from {{ fb.test_from }} to {{ fb.test_to }} became opportunities at {{ '%.1f'|format(fb.top_half * 100) }}%, the lower half at {{ '%.1f'|format(fb.bottom_half * 100) }}%.</p>{% endif %}
+    <p class="small muted">Where the ICP document (April 2025) and the data disagree (highlighted), the score follows the data.</p>
     <p class="small muted">Routing follows the playbook: under {{ run.config.lead_size_split }} staff to {{ run.config.small_account_execs }}; {{ run.config.lead_size_split }} and over to {{ run.config.large_account_execs }}. When size is not given, the SDR checks.</p>
   </div>
 </div>
