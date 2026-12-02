@@ -1,0 +1,130 @@
+"""Loads every export Radar reads, with header checks.
+
+This is the only module that knows where data comes from. API pulls can replace it later
+without changing any view. Standard library only.
+"""
+import csv
+import datetime as dt
+import os
+
+# Expected headers, taken from the data-room exports. A mismatch stops the run.
+SCHEMA = {
+    'customers/customers.csv': ['customer_id', 'name', 'website', 'industry', 'country', 'employees', 'plan', 'status',
+                                'signup_date', 'churn_date', 'churn_reason', 'billing_frequency', 'payment_method',
+                                'current_seats', 'current_arr', 'renewal_date', 'account_manager', 'acquisition_channel',
+                                'accounting_integration'],
+    'customers/contacts.csv': ['contact_id', 'customer_id', 'first_name', 'last_name', 'email', 'role', 'status'],
+    'customers/contracts.csv': ['customer_id', 'term_start', 'term_end', 'plan', 'seats', 'price_per_seat_per_month',
+                                'platform_fee', 'arr', 'change_type', 'prior_arr'],
+    'finance/invoices.csv': ['invoice_id', 'customer_id', 'customer_name', 'type', 'issue_date', 'due_date',
+                             'service_period_months', 'amount', 'currency', 'status', 'paid_date', 'payment_method'],
+    'finance/payments.csv': ['payment_id', 'received_date', 'amount', 'method', 'payer_name', 'memo', 'applied_date',
+                             'invoice_id'],
+    'finance/ar_aging.csv': ['invoice_id', 'customer_id', 'customer_name', 'plan', 'issue_date', 'due_date', 'amount',
+                             'days_past_due', 'bucket', 'status'],
+    'sales/leads.csv': ['lead_id', 'created_at', 'source_form', 'channel', 'first_name', 'last_name', 'email', 'company',
+                        'job_title', 'country', 'company_size_reported', 'message', 'status', 'owner',
+                        'first_response_at', 'disqualified_reason', 'opportunity_id'],
+    'sales/opportunities.csv': ['opportunity_id', 'type', 'account_name', 'customer_id', 'industry', 'employees',
+                                'source_channel', 'owner', 'created_date', 'stage', 'close_date', 'expected_close_date',
+                                'amount_arr', 'prior_arr', 'plan', 'loss_reason', 'competitor'],
+    'support/nps_responses.csv': ['response_id', 'survey', 'responded_on', 'customer_id', 'respondent_email', 'score'],
+    'product/usage_monthly.csv': ['month', 'customer_id', 'seats_licensed', 'active_users', 'logins', 'invoices_sent',
+                                  'payments_collected_usd', 'uses_retainers', 'uses_milestones', 'uses_client_portal',
+                                  'accounting_integration'],
+}
+
+# The sanitiser's output columns. Anything else is refused (ground rule 3: full ticket text never leaves Support).
+SANITISED_TICKET_COLUMNS = ['ticket_id', 'created_at', 'customer_id', 'customer_name', 'category', 'priority', 'status',
+                            'resolved_at', 'subject', 'body']
+SNIPPET_MAX = 160
+
+
+class LoadError(Exception):
+    """Raised when an input is missing, has the wrong columns or is not sanitiser output."""
+
+
+def read_csv(path, expected=None):
+    if not os.path.exists(path):
+        raise LoadError(f'Missing input: {path}')
+    with open(path, newline='', encoding='utf-8') as f:
+        reader = csv.DictReader(f)
+        rows = list(reader)
+        header = reader.fieldnames or []
+    if expected is not None and header != expected:
+        missing = [c for c in expected if c not in header]
+        extra = [c for c in header if c not in expected]
+        raise LoadError(f'{os.path.basename(path)}: columns do not match the expected export. '
+                        f'Missing {missing or "none"}, unexpected {extra or "none"}.')
+    return rows
+
+
+def snippet_length(body):
+    """Length of a sanitised body before the [cites: ...] / [esc: ...] markers."""
+    cut = len(body)
+    for marker in (' [cites: ', ' [esc: '):
+        i = body.find(marker)
+        if i != -1:
+            cut = min(cut, i)
+    return cut
+
+
+def read_sanitised_tickets(path):
+    """Refuses anything that is not sanitise_tickets.py output, including the raw Zendesk export."""
+    if not path:
+        raise LoadError('No ticket file given. Radar reads the sanitised export from Support only '
+                        '(radar/sanitise_tickets.py). It never reads support/tickets.csv.')
+    if not os.path.exists(path):
+        raise LoadError(f'Missing ticket file: {path}. Support supplies it each morning.')
+    with open(path, newline='', encoding='utf-8') as f:
+        reader = csv.DictReader(f)
+        header = reader.fieldnames or []
+        if header != SANITISED_TICKET_COLUMNS:
+            raise LoadError(f'{path} is not sanitiser output (columns {header[:6]}...). '
+                            'Full ticket text never leaves Support: ask Support for the sanitised export.')
+        rows = list(reader)
+    long_rows = [r['ticket_id'] for r in rows if snippet_length(r['body']) > SNIPPET_MAX]
+    if long_rows:
+        raise LoadError(f'{path}: {len(long_rows)} ticket bodies are longer than {SNIPPET_MAX} characters '
+                        f'(first: {long_rows[0]}). This is not sanitiser output.')
+    return rows
+
+
+def as_of_from_ar(ar_rows):
+    """The AR export's date: due date + days past due on any overdue row (they all agree)."""
+    import collections
+    dates = collections.Counter()
+    for a in ar_rows:
+        try:
+            dpd = int(a['days_past_due'])
+            if dpd > 0:   # rows not yet due carry 0 and a future due date
+                dates[dt.date.fromisoformat(a['due_date']) + dt.timedelta(days=dpd)] += 1
+        except (ValueError, KeyError):
+            continue
+    if not dates:
+        raise LoadError('Cannot work out the as-of date from ar_aging.csv')
+    if len(dates) > 1:
+        raise LoadError(f'ar_aging.csv rows disagree on the export date: {sorted(dates)}')
+    return next(iter(dates))
+
+
+class Data:
+    """All exports for one run, as lists of dicts."""
+
+    def __init__(self, data_dir, tickets_path):
+        self.data_dir = data_dir
+        p = lambda rel: os.path.join(data_dir, rel)
+        self.customers = read_csv(p('customers/customers.csv'), SCHEMA['customers/customers.csv'])
+        self.contacts = read_csv(p('customers/contacts.csv'), SCHEMA['customers/contacts.csv'])
+        self.contracts = read_csv(p('customers/contracts.csv'), SCHEMA['customers/contracts.csv'])
+        self.invoices = read_csv(p('finance/invoices.csv'), SCHEMA['finance/invoices.csv'])
+        self.payments = read_csv(p('finance/payments.csv'), SCHEMA['finance/payments.csv'])
+        self.ar = read_csv(p('finance/ar_aging.csv'), SCHEMA['finance/ar_aging.csv'])
+        self.leads = read_csv(p('sales/leads.csv'), SCHEMA['sales/leads.csv'])
+        self.opportunities = read_csv(p('sales/opportunities.csv'), SCHEMA['sales/opportunities.csv'])
+        self.nps = read_csv(p('support/nps_responses.csv'), SCHEMA['support/nps_responses.csv'])
+        self.usage = read_csv(p('product/usage_monthly.csv'), SCHEMA['product/usage_monthly.csv'])
+        self.tickets = read_sanitised_tickets(tickets_path)
+        self.as_of = as_of_from_ar(self.ar)
+        self.customer_by_id = {c['customer_id']: c for c in self.customers}
+        self.invoice_by_id = {i['invoice_id']: i for i in self.invoices}

@@ -70,3 +70,7 @@ node_modules/
 Thumbs.db
 
 /ledgerline-data-room
+# Account Radar: run outputs hold customer data and are never committed
+radar/out/
+radar/worklist.csv
+radar/worklist.html

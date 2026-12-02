@@ -1,0 +1,60 @@
+{% extends 'base.html' %}
+{% block title %}Leads{% endblock %}
+{% block body %}
+<h1>Lead triage</h1>
+<p class="lead">Leads from the last {{ run.config.lead_triage_days }} days, each in one lane with its reason. Junk is set aside, never deleted. Existing customers go to their account manager, never to sales. Anyone can override a lane with a reason; the override is stamped with your name and applies from the next morning run.</p>
+
+<div class="filters">
+  <a class="chip {{ 'on' if not lane }}" href="{{ url_for('leads_view') }}">All · {{ counts.values()|sum }}</a>
+  {% for l in lanes %}<a class="chip {{ 'on' if lane == l }}" href="{{ url_for('leads_view', lane=l) }}">{{ l }} · {{ counts[l] }}</a>{% endfor %}
+  <input type="search" data-filter="ld" placeholder="Filter rows…">
+</div>
+
+<div class="tablewrap"><table class="sortable" id="ld"><thead><tr>
+<th>Lane</th><th>Lead</th><th>Company</th><th class="num">Fit</th><th>Reason</th><th>Routed to</th><th>Override</th></tr></thead><tbody>
+{% for r in rows %}{% set p = pending.get(r.lead_id) %}
+<tr id="{{ r.lead_id }}">
+  <td><b>{{ r.lane }}</b><br><small class="muted">{{ r.rule }}</small></td>
+  <td>{{ r.name }}<br><small class="muted">{{ r.email }} · {{ r.created_at }}<br>{{ r.job_title }}{% if r.source_form %} · {{ r.source_form }}{% endif %}</small>
+    {% if r.message %}<details><summary>message</summary><div class="small">{{ r.message }}</div></details>{% endif %}</td>
+  <td>{% if r.customer_id %}<a href="{{ url_for('customer', cid=r.customer_id) }}">{{ r.company }}</a>{% else %}{{ r.company }}{% endif %}<br><small class="muted">{{ r.size or 'size not given' }}</small></td>
+  <td class="num">{% if r.fit_score != '' %}{{ r.fit_score }}%{% endif %}</td>
+  <td class="small">{{ r.reason }}</td>
+  <td class="small">{{ r.routed_to }}<br><span class="muted">{{ r.route_reason }}</span></td>
+  <td class="small">
+    {% if r.override_by %}<div class="override">Overridden by {{ r.override_by }} ({{ r.override_date[:10] }}): was {{ r.original_lane }}. {{ r.override_reason }}</div>{% endif %}
+    {% if p and p.date > (r.override_date or '') %}<div class="override">Pending ({{ p.who }}): {{ p.lane }}. {{ p.reason }}</div>{% endif %}
+    <details><summary>override</summary>
+    <form class="inline" method="post" action="{{ url_for('lead_override', lead_id=r.lead_id, lane=lane) }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <select name="lane">{% for l in lanes %}<option>{{ l }}</option>{% endfor %}</select>
+      <input type="text" name="reason" placeholder="Reason (required)" required>
+      <button type="submit">Save</button>
+    </form></details>
+  </td>
+</tr>{% endfor %}
+</tbody></table></div>
+
+<h2>How the rules were checked</h2>
+<div class="grid2">
+<div class="panel">
+  <p>Tested on all {{ '{:,}'.format(bt.leads or 0) }} historical leads against the SDR's own labels.</p>
+  <ul>
+    <li><b>{{ '{:,}'.format(bt.flagged or 0) }}</b> flagged (junk or existing customer), <b>{{ '%.1f'|format((bt.precision or 0) * 100) }}%</b> of them labelled junk by the SDR (precision).</li>
+    <li><b>{{ '%.1f'|format((bt.recall or 0) * 100) }}%</b> of the {{ '{:,}'.format(bt.junk_labelled or 0) }} junk leads caught.</li>
+    <li><b>{{ bt.flagged_with_opportunity }}</b> flagged leads ever became an opportunity (must be 0).</li>
+  </ul>
+  <table><thead><tr><th>Rule</th><th class="num">Flagged</th><th class="num">Correct</th></tr></thead><tbody>
+  {% for k, v in (bt.by_rule or {}).items() %}<tr><td>{{ k }}</td><td class="num">{{ v.flagged }}</td><td class="num">{{ v.correct }}</td></tr>{% endfor %}
+  </tbody></table>
+</div>
+<div class="panel">
+  <p><b>Fit score</b> is the historical lead-to-opportunity rate of real prospects in the same reported size band.</p>
+  <table><thead><tr><th>Size band</th><th class="num">Leads</th><th class="num">Opportunities</th><th class="num">Rate</th></tr></thead><tbody>
+  {% for b in ['1-9','10-19','20-49','50-199','200-499','500+',''] %}{% set c = conv.get(b) %}{% if c %}<tr><td>{{ b or 'not given' }}</td><td class="num">{{ c.leads }}</td><td class="num">{{ c.opportunities }}</td><td class="num">{{ '%.1f'|format(c.rate * 100) }}%</td></tr>{% endif %}{% endfor %}
+  </tbody></table>
+  <p class="small muted">The ICP document (April 2025) targets 10 to 1,000 staff. Where this table disagrees with it (for example at the small end), the fit score follows the data, not the document.</p>
+  <p class="small muted">Routing follows the playbook: under {{ run.config.lead_size_split }} staff to {{ run.config.small_account_execs }}; {{ run.config.lead_size_split }} and over to {{ run.config.large_account_execs }}. Size not given: the SDR checks.</p>
+</div>
+</div>
+{% endblock %}

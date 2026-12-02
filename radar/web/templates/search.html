@@ -1,0 +1,10 @@
+{% extends 'base.html' %}
+{% block title %}Search{% endblock %}
+{% block body %}
+<h1>Customers matching “{{ q }}”</h1>
+<p class="lead">Search uses the same identity resolution as the rest of Radar: names, standard names, payer-name aliases (such as “HUME”), web domains and customer IDs.</p>
+{% if not results %}<p>No customer found.</p>{% else %}
+<div class="tablewrap"><table class="sortable"><thead><tr><th>Customer</th><th>Status</th><th>Plan</th><th class="num">ARR</th><th>Account manager</th><th>Health</th></tr></thead><tbody>
+{% for f in results %}<tr><td><a href="{{ url_for('customer', cid=f.customer_id) }}">{{ f.name }}</a> <small class="muted">{{ f.customer_id }} · {{ f.website }}</small></td><td>{{ f.status }}</td><td>{{ f.plan }}</td><td class="num">{{ f.arr|money }}</td><td>{{ f.account_manager }}</td><td>{% if f.health %}<span class="badge {{ f.health }}">{{ f.health }}</span>{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>{% endif %}
+{% endblock %}

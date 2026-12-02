@@ -1,0 +1,38 @@
+{% extends 'base.html' %}
+{% block title %}Collections{% endblock %}
+{% block body %}
+<h1>Collections worklist</h1>
+<p class="lead">{{ total_n }} overdue invoices, {{ total_amt|money }}. Every invoice sits in exactly one lane, with the rule that put it there and the evidence. This page is read-only: the AR Specialist records agree/disagree and overrides in the Collections Google Sheet, and they show here after the next run.</p>
+
+<div class="filters">
+  <a class="chip {{ 'on' if not lane }}" href="{{ url_for('collections_view', am=am) }}">All lanes</a>
+  {% for l, v in totals.items() %}<a class="chip {{ 'on' if lane == l }}" href="{{ url_for('collections_view', lane=l, am=am) }}">{{ l }} · {{ v[0] }} · {{ v[1]|money }}</a>{% endfor %}
+</div>
+<div class="filters">
+  <form method="get"><input type="hidden" name="lane" value="{{ lane }}">
+    <label>Account manager <select name="am" onchange="this.form.submit()"><option value="">Everyone</option>
+    {% for a in ams %}<option {{ 'selected' if a == am }}>{{ a }}</option>{% endfor %}</select></label></form>
+  <input type="search" data-filter="wl" placeholder="Filter rows…">
+</div>
+
+<div class="tablewrap"><table class="sortable" id="wl"><thead><tr>
+<th>Lane / rule</th><th>Invoice / customer</th><th class="num">Amount</th><th class="num">Days</th><th>Why it landed here</th><th>Action and contact</th><th>Account manager</th></tr></thead><tbody>
+{% for r in rows %}{% set o = ovr_by_inv.get(r.invoice_id) %}
+<tr id="{{ r.invoice_id }}">
+  <td data-sort="{{ loop.index }}"><span class="lane {{ lane_class.get(r.lane,'') }}">{{ r.lane }}</span><br><small class="muted">rule {{ r.rule }}</small></td>
+  <td>{{ r.invoice_id }}<br><a href="{{ url_for('customer', cid=r.customer_id) }}">{{ r.customer }}</a><br><small class="muted">{{ r.plan }}{% if r.other_overdue %} · also overdue: {{ r.other_overdue }}{% endif %}</small></td>
+  <td class="num">{{ r.amount|money }}</td>
+  <td class="num">{{ r.days_past_due }}{% if r.countdown_days != '' %}<br><span class="countdown" title="Automatic write-off at day 150">write-off in {{ r.countdown_days }}d</span>{% endif %}</td>
+  <td class="small">{{ r.why }}{% if o %}<div class="override">Sheet override ({{ o.who }}, {{ o.date }}): {{ o.verdict or 'disagree' }}{% if o.lane %} → {{ o.lane }}{% endif %}. {{ o.reason }}</div>{% endif %}</td>
+  <td class="small">{{ r.action }}{% if r.contact %}<br><span class="muted">{{ r.contact }}</span>{% endif %}{% if r.contact_note %}<br><span class="tag warn">{{ r.contact_note }}</span>{% endif %}</td>
+  <td class="small">{{ r.account_manager }}{% if r.lane in contact_lanes %}<br><span class="tag">Finance will contact: tell {{ r.account_manager.split(' ')[0] }} first</span>{% endif %}</td>
+</tr>{% endfor %}
+</tbody></table></div>
+
+<h2>Overrides from the Sheet <small class="muted">(read-only here)</small></h2>
+{% if overrides %}
+<div class="tablewrap"><table class="sortable"><thead><tr><th>Invoice</th><th>Verdict</th><th>Lane</th><th>Reason</th><th>Who</th><th>Date</th><th>Original rule</th></tr></thead><tbody>
+{% for o in overrides %}<tr><td>{{ o.invoice_id }}</td><td>{{ o.verdict or 'disagree' }}</td><td>{{ o.lane }}</td><td>{{ o.reason }}</td><td>{{ o.who }}</td><td>{{ o.date }}</td><td>{{ o.original_rule }}</td></tr>{% endfor %}
+</tbody></table></div>
+{% else %}<p class="muted">No overrides recorded yet.</p>{% endif %}
+{% endblock %}

@@ -1,0 +1,16 @@
+key,value,description
+renewal_window_days,120,Renewals due within this many days of the as-of date
+seat_use_low,0.5,Seat use below this share is low adoption
+risk_low_seat_use,3,Risk points: seat use under the low line
+risk_open_ticket,1,Risk points: at least one open or pending ticket
+risk_overdue_invoice,1,Risk points: an overdue invoice
+risk_overdue_over_45,2,Risk points: an overdue invoice more than 45 days past due (replaces the 1)
+risk_detractor,2,Risk points: latest NPS score 0-6
+health_red_at,3,Health badge is red at this many points or more
+health_amber_at,1,Health badge is amber at this many points or more
+trend_months,6,Months of seat-use history shown
+lead_triage_days,30,Lead triage shows leads created in this many days before the as-of date
+lead_size_split,200,Leads at or above this staff size route to the large-account executives
+small_account_execs,Nick Ferraro or Leila Haddad,Executives for companies under the size split
+large_account_execs,Owen Castellano or Grace Mbeki,Executives for companies at or above the size split
+sdr_name,Jules Tan,The SDR who owns prospects and lead overrides

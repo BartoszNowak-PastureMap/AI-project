@@ -1,0 +1,17 @@
+{% extends 'base.html' %}
+{% block title %}Who are you?{% endblock %}
+{% block body %}
+<h1>Who is using this copy of Radar?</h1>
+<p class="lead">Your name and role are stored on this computer only. They stamp every lead override and data-fix confirmation you make, and they decide what the home page shows you first.</p>
+<div class="panel" style="max-width:520px">
+<form method="post">
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <p><label>Your name<br><input type="text" name="name" value="{{ current.name or '' }}" required style="width:100%;padding:7px" placeholder="e.g. Nadia Upton"></label></p>
+  <p><label>Your role<br><select name="role" style="padding:6px">
+    {% for r in roles %}<option {{ 'selected' if current.role == r }}>{{ r }}</option>{% endfor %}
+  </select></label></p>
+  <p class="small muted">Account managers: use your name exactly as it appears in HubSpot, so Radar can show you your own customers.</p>
+  <button type="submit">Save</button>
+</form>
+</div>
+{% endblock %}

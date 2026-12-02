@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
 """Collections worklist: puts every overdue invoice in a lane, with the reason shown.
-Read-only: reads the CSV exports, writes worklist.csv / worklist.html. Sends nothing.
-Usage: python3 radar/worklist.py [data_room_dir]
-Overrides: edit radar/overrides.csv (invoice_id,lane,reason,who,date). They win over every rule.
-Config:    radar/top50.csv is the named top-50 list (generated from ARR rank on first run; VP Finance owns it).
+Read-only: reads the CSV exports, writes worklist.csv / worklist.html into RADAR_OUT (default radar/out/). Sends nothing.
+Usage: TICKETS_CSV=<sanitised tickets> python3 radar/worklist.py [data_room_dir]
+       Normally run through radar/run_daily.py, which sets everything below.
+Tickets:   TICKETS_CSV must be the sanitised export from Support (radar/sanitise_tickets.py). There is no default:
+           full ticket text never leaves Support.
+Overrides: RADAR_OVERRIDES (default radar/overrides.csv): invoice_id,lane,reason,who,date. They win over every rule.
+Config:    RADAR_TOP50 (default radar/top50.csv) is the named top-50 list, owned and confirmed by the VP Finance.
+           If it is missing the run stops; it is never rebuilt silently.
 """
 import csv, collections, html, os, re, sys, datetime as dt
 
 DATA = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), '..', 'ledgerline-data-room')
 HERE = os.path.dirname(os.path.abspath(__file__))
+OUT = os.environ.get('RADAR_OUT') or os.path.join(HERE, 'out')
+os.makedirs(OUT, exist_ok=True)
 ASOF = dt.date(2026, 10, 31)
 R = lambda f: list(csv.DictReader(open(os.path.join(DATA, f), newline='')))
 norm = lambda s: re.sub(r'[^a-z0-9]', '', s.lower().replace('&', 'and').replace('+', 'and'))
@@ -16,27 +22,27 @@ money = lambda x: f"${float(x):,.0f}"
 
 cust = {c['customer_id']: c for c in R('customers/customers.csv')}
 contacts = R('customers/contacts.csv')
-tickets = R(os.environ.get('TICKETS_CSV', 'support/tickets.csv'))   # in shadow week: the sanitised export from support
+if not os.environ.get('TICKETS_CSV'):
+    sys.exit('TICKETS_CSV is not set. Give the sanitised ticket export from Support; full ticket text is never read.')
+tickets = R(os.environ['TICKETS_CSV'])   # the sanitised export from Support
+if 'requester_email' in (tickets[0] if tickets else {}):
+    sys.exit('TICKETS_CSV looks like the full Zendesk export. Use the sanitised export from Support.')
 invoices = R('finance/invoices.csv'); INV = {i['invoice_id']: i for i in invoices}
 payments = R('finance/payments.csv'); ar = R('finance/ar_aging.csv')
 
 # ---------- config: named top-50 list ----------
-top_path = os.path.join(HERE, 'top50.csv')
+top_path = os.environ.get('RADAR_TOP50') or os.path.join(HERE, 'top50.csv')
 if not os.path.exists(top_path):
-    act = sorted((c for c in cust.values() if c['status'] == 'active'), key=lambda c: -float(c['current_arr']))
-    with open(top_path, 'w', newline='') as f:
-        w = csv.writer(f); w.writerow(['customer_id', 'name', 'rank', 'arr'])
-        for i, c in enumerate(act[:50], 1): w.writerow([c['customer_id'], c['name'], i, c['current_arr']])
+    sys.exit(f'Top-50 list not found at {top_path}. The list belongs to the VP Finance; the run stops rather than guess.')
 TOP = {r['customer_id']: int(r['rank']) for r in csv.DictReader(open(top_path))}
 rank_of = lambda cid: TOP.get(cid)
 _act = sorted((c for c in cust.values() if c['status'] == 'active'), key=lambda c: -float(c['current_arr']))
 ARR_RANK = {c['customer_id']: i for i, c in enumerate(_act, 1)}
 WATCH_RANK = 75   # accounts ranked 51-75 by ARR are treated like top-50 (policy line is a knife-edge: #50 vs #52 differ by $2k)
 
-ov_path = os.path.join(HERE, 'overrides.csv')
-if not os.path.exists(ov_path):
-    open(ov_path, 'w').write('invoice_id,lane,reason,who,date\n')
-OVR = {r['invoice_id']: r for r in csv.DictReader(open(ov_path)) if r.get('invoice_id')}
+ov_path = os.environ.get('RADAR_OVERRIDES') or os.path.join(HERE, 'overrides.csv')
+OVR = ({r['invoice_id']: r for r in csv.DictReader(open(ov_path)) if r.get('invoice_id')}
+       if os.path.exists(ov_path) else {})
 
 # ---------- payer-name aliases learned from history ----------
 alias = collections.defaultdict(collections.Counter)
@@ -154,7 +160,7 @@ for a in ar:
 order = ['LIKELY PAID', 'HOLD', 'TOP-50 (person writes)', 'CARD FAILED', 'FLAG', 'CHECK', 'VP REVIEW', 'STANDARD', 'WAIT']
 rows.sort(key=lambda r: (order.index(r['lane']) if r['lane'] in order else 99, -int(r['days_past_due'])))
 
-with open(os.path.join(HERE, 'worklist.csv'), 'w', newline='') as f:
+with open(os.path.join(OUT, 'worklist.csv'), 'w', newline='') as f:
     w = csv.DictWriter(f, fieldnames=list(rows[0].keys())); w.writeheader(); w.writerows(rows)
 
 # ---------- html ----------
@@ -164,9 +170,9 @@ summ = ''.join(f"<tr><td>{l}</td><td>{lc[l]}</td><td>{money(sum(float(r['amount'
 body = ''.join(f"<tr style='background:{COL.get(r['lane'],'#fff')}'><td><b>{html.escape(r['lane'])}</b><br><small>rule {r['rule']}</small></td>"
                f"<td>{r['invoice_id']}<br>{html.escape(r['customer'])}<br><small>{r['plan']}</small></td><td align=right>{money(r['amount'])}<br>{r['days_past_due']}d</td>"
                f"<td>{html.escape(r['why'])}</td><td>{html.escape(r['action'])}<br><small>{html.escape(r['contact'])} {html.escape(r['contact_note'])}</small></td></tr>" for r in rows)
-open(os.path.join(HERE, 'worklist.html'), 'w').write(f"""<!doctype html><meta charset=utf-8><title>Collections worklist</title>
+open(os.path.join(OUT, 'worklist.html'), 'w').write(f"""<!doctype html><meta charset=utf-8><title>Collections worklist</title>
 <style>body{{font:14px system-ui;margin:24px;max-width:1200px}}td,th{{padding:6px 8px;vertical-align:top;border-bottom:1px solid #ccc;text-align:left}}table{{border-collapse:collapse}}</style>
-<h2>Collections worklist as of {ASOF} (read-only; sends nothing)</h2><p>{len(rows)} overdue invoices, {money(tot)}. Override a row by adding it to radar/overrides.csv with a reason.</p>
+<h2>Collections worklist as of {ASOF} (read-only; sends nothing)</h2><p>{len(rows)} overdue invoices, {money(tot)}. Overrides are entered in the Collections Google Sheet with a reason.</p>
 <table style='width:auto;margin-bottom:20px'><tr><th>Lane<th>Invoices<th>Dollars</tr>{summ}</table>
 <table><tr><th>Lane / rule<th>Invoice<th>Amount<th>Why it landed here<th>Action / contact</tr>{body}</table>""")
 

@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Account Radar{% endblock %} · Account Radar</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='radar.css') }}">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="{{ url_for('home') }}">Account Radar</a>
+  <nav>
+    {% for ep, label in nav %}<a href="{{ url_for(ep) }}" class="{{ 'on' if request.endpoint == ep }}">{{ label }}</a>{% endfor %}
+  </nav>
+  <form class="search" action="{{ url_for('search') }}" method="get">
+    <input type="search" name="q" placeholder="Find a customer: name, domain, ID…" value="{{ request.args.get('q','') if request.endpoint == 'search' }}">
+  </form>
+  <div class="who">{% if me %}{{ me.name }} · {{ me.role }} · <a href="{{ url_for('profile') }}">change</a>{% endif %}</div>
+</header>
+<div class="banner {{ fresh.state }}">{{ fresh.text }} Read-only: Radar writes nothing to HubSpot, Stripe, QuickBooks or Zendesk, and sends nothing.</div>
+{% if top50_warning %}<div class="banner warn">Top-50 list not yet confirmed by VP Finance.</div>{% endif %}
+<main>
+  {% with msgs = get_flashed_messages(with_categories=true) %}
+    {% for cat, m in msgs %}<div class="flash {{ cat }}">{{ m }}</div>{% endfor %}
+  {% endwith %}
+  {% block body %}{% endblock %}
+</main>
+<script>
+// Small inline helpers: sortable columns and a text filter. No build step, no CDN; works offline.
+document.querySelectorAll('table.sortable').forEach(function (table) {
+  table.querySelectorAll('th').forEach(function (th, i) {
+    th.classList.add('sortable');
+    th.addEventListener('click', function () {
+      var body = table.tBodies[0], rows = Array.from(body.rows), asc = th.dataset.dir !== 'asc';
+      table.querySelectorAll('th').forEach(function (h) { delete h.dataset.dir; });
+      th.dataset.dir = asc ? 'asc' : 'desc';
+      var val = function (r) {
+        var c = r.cells[i]; if (!c) return '';
+        var v = c.dataset.sort !== undefined ? c.dataset.sort : c.innerText.trim();
+        var n = parseFloat(String(v).replace(/[$,%]/g, ''));
+        return isNaN(n) ? String(v).toLowerCase() : n;
+      };
+      rows.sort(function (a, b) { var x = val(a), y = val(b); return (x > y ? 1 : x < y ? -1 : 0) * (asc ? 1 : -1); });
+      rows.forEach(function (r) { body.appendChild(r); });
+    });
+  });
+});
+document.querySelectorAll('input[data-filter]').forEach(function (inp) {
+  var table = document.getElementById(inp.dataset.filter);
+  inp.addEventListener('input', function () {
+    var q = inp.value.toLowerCase();
+    Array.from(table.tBodies[0].rows).forEach(function (r) {
+      r.style.display = r.innerText.toLowerCase().indexOf(q) === -1 ? 'none' : '';
+    });
+  });
+});
+</script>
+</body>
+</html>

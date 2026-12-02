@@ -1,0 +1,30 @@
+{% extends 'base.html' %}
+{% block title %}Renewals{% endblock %}
+{% block body %}
+<h1>Renewal radar</h1>
+<p class="lead">{{ n_window }} active accounts renew between {{ run.as_of }} and {{ run.renewal_window_end }}, ranked by risk points and then ARR. <b>{{ low|length }}</b> of them use fewer than half their paid seats, worth <b>{{ low_arr|money }}</b> ARR. {% if run.churn_backtest %}Seat use under 50% three months before leaving was true of {{ run.churn_backtest.under_half }} of {{ run.churn_backtest.churners }} recent churners, so this is the first signal to act on.{% endif %}</p>
+
+<div class="filters">
+  <a class="chip {{ 'on' if not exp }}" href="{{ url_for('renewals_view', am=am) }}">Renewing in 120 days · {{ n_window }}</a>
+  <a class="chip {{ 'on' if exp }}" href="{{ url_for('renewals_view', am=am, expansion=1) }}">Expansion: every seat in use · {{ n_expansion }}</a>
+  <form method="get">{% if exp %}<input type="hidden" name="expansion" value="1">{% endif %}
+    <label>Account manager <select name="am" onchange="this.form.submit()"><option value="">Everyone</option>
+    {% for a in ams %}<option {{ 'selected' if a == am }}>{{ a }}</option>{% endfor %}</select></label></form>
+  <input type="search" data-filter="rr" placeholder="Filter rows…">
+</div>
+
+<div class="tablewrap"><table class="sortable" id="rr"><thead><tr>
+<th>Customer</th><th>Renews</th><th class="num">ARR</th><th>Plan</th><th class="num">Seat use</th><th>Health</th><th class="num">Points</th><th>Why (risk points)</th><th>Account manager</th></tr></thead><tbody>
+{% for r in rows %}<tr>
+  <td><a href="{{ url_for('customer', cid=r.customer_id) }}">{{ r.name }}</a>{% if r.expansion %} <span class="tag good">expansion</span>{% endif %}</td>
+  <td>{{ r.renewal_date }}{% if r.days_to_renewal %}<br><small class="muted">{{ r.days_to_renewal }} days</small>{% endif %}</td>
+  <td class="num">{{ r.arr|money }}</td><td>{{ r.plan }}</td>
+  <td class="num" data-sort="{{ r.seat_use }}">{{ r.seat_use|pct }}<br><small class="muted">{{ r.active_users }}/{{ r.seats_licensed }}</small></td>
+  <td>{% if r.health %}<span class="badge {{ r.health }}">{{ r.health }}</span>{% endif %}</td>
+  <td class="num">{{ r.risk_points }}</td>
+  <td class="small">{{ r.health_reasons }}</td>
+  <td>{{ r.account_manager }}</td>
+</tr>{% endfor %}
+</tbody></table></div>
+<p class="small muted">Risk points: seat use under 50% +{{ run.config.risk_low_seat_use }}; an open ticket +{{ run.config.risk_open_ticket }}; an overdue invoice +{{ run.config.risk_overdue_invoice }} (+{{ run.config.risk_overdue_over_45 }} if over 45 days); latest NPS 0–6 +{{ run.config.risk_detractor }}. Red at {{ run.config.health_red_at }}+, amber at {{ run.config.health_amber_at }}+.</p>
+{% endblock %}
