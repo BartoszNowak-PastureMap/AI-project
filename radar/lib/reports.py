@@ -76,9 +76,11 @@ def time_summary(time_log, ledger_invoices_per_month=None):
                 ledger_invoices_per_month=ledger_invoices_per_month, process_doc_invoices_per_month=PROCESS_DOC_INVOICES_PER_MONTH)
 
 
-def daily_update(worklist_rows, week, rejected_overrides, warnings, config_changes=(), marks=(), lane_name=None):
+def daily_update(worklist_rows, week, rejected_overrides, warnings, config_changes=(), marks=(), lane_name=None,
+                 notes=()):
     """Draft of the COO's short update. Order: what the tool got wrong, what went right, blockers.
-    marks are her Sheet marks since the previous run; week is shadow.week_overrides(). A person reads it and sends it."""
+    marks are her Sheet marks since the previous run; week is shadow.week_overrides(); notes are plain facts for the
+    'went right' part (e.g. marks archived because the invoice was paid). A person reads it and sends it."""
     lane_name = lane_name or {}
     by_id = {r['invoice_id']: r for r in worklist_rows}
     wrong = []
@@ -96,7 +98,9 @@ def daily_update(worklist_rows, week, rejected_overrides, warnings, config_chang
     for r in week.get('rows', []):
         if r['rewrite']:
             wrong.append(f'Rule {r["rule"]} ({r["lane"]}) is over the {week["threshold"]:.0%} line this week: '
-                         f'{r["disagreed"]} of {r["reviewed"]} reviewed rows overridden. To be rewritten.')
+                         f'{r["disagreed"]} of {r["reviewed"]} reviewed rows overridden. '
+                         + ('Too few rows to rewrite on yet: the Radar team reads her reasons.' if r.get('few')
+                            else 'To be rewritten.'))
     wrong += [f'Override for {o.get("invoice_id") or o.get("lead_id")} not applied: '
               f'{o.get("problem", "missing reason, name or date")}' for o in rejected_overrides]
     wrong += [f'{r["invoice_id"]}: {r["facts_changed"]}' for r in worklist_rows if r.get('facts_changed')]
@@ -112,6 +116,7 @@ def daily_update(worklist_rows, week, rejected_overrides, warnings, config_chang
         right.append(f'This week so far: {t["reviewed"] - t["disagreed"]} of {t["reviewed"]} reviewed rows agreed with '
                      f'({t["reviewed"]} of {t["shown"]} rows shown were reviewed).')
     right += list(config_changes)
+    right += list(notes)
     blockers = [w for w in warnings if not w.startswith('Collections override')]   # already listed under wrong
     return dict(wrong=wrong or ['No disagreements recorded since the last update.'], right=right,
                 blockers=blockers or ['None.'])

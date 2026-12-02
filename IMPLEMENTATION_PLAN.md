@@ -270,6 +270,25 @@ These go to the COO and the VP Finance in the hand-over note.
 - **Card actions** now name the step for the plan: a call for Growth accounts, another note otherwise. All 16 card rows have new action text; the lanes are unchanged.
 - **Golden file.** `radar/tests/golden/worklist_2026-10-31.csv` is frozen. The test lists the deliberate differences above, and fails on any other.
 
+### Review fixes for the shadow week (2 December 2026)
+
+A review against PITCH.md and this plan found gaps in the shadow week's logic. These fixes are made; stage 1 and 2 (WP9) are untouched. They go to the COO with the WP1 findings.
+
+- **Escalation phrases, sanitiser 2.1.** The phrases now need the customer's own voice ("we will not renew", "our solicitor has asked me to keep a record") or Ledgerline as the object. On the data room they mark 10 tickets, all real escalations, and none of the 23 how-to sentences from law firms and accountants. T880142 ("something formal about") is now caught. The old list's 3 false matches are gone. `escalation_review.csv` is updated and still awaits a person's sign-off.
+- **Escalations on solved tickets.** A chargeback, complaint or notice may still stand after Support closes the ticket. Rule F2 (in Flag, before F1) catches an escalation on a ticket closed within `escalation_lookback_days` (180): "ask the Head of Support whether it is settled". When an earlier lane wins, the row says so under "Also check". The Hold rule is unchanged: it holds the customer only for open tickets. On the data room no invoice moves to F2; two card rows (INV-25769, INV-25973) carry the note.
+- **Also check.** Every row shows the facts later rules would have used: top-50 rank, open tickets, an escalation, a receipt of the same amount, a failed card over $2,000.
+- **Past 45 days.** Hold, Check and Flag actions say that the next reminder goes to the VP Finance (5 rows on the data room).
+- **Receipts.** A memo that names an invoice decides between same-amount candidates (INV-25867 is now Likely paid by its memo, not by age). Every unapplied receipt is listed on `/collections` with what it matched.
+- **Sanitiser redaction.** "Account" followed by words is no longer a bank detail ("account manager" was redacted). Text that looks like a marker is defused, so a customer cannot type `[esc: ...]` or `[cites: ...]`.
+- **Her marks.** A reason needs at least 3 characters. Marks on invoices that are no longer overdue are archived, not reported as errors. Marks keep their lane after a lane is renamed. A mark that was refused says so on its own row.
+- **Done.** Her Done ticks go to a Done log tab and back to the run, so a sent reminder is not sent twice after the next import.
+- **Health.** An escalation within the lookback, open or solved, adds `risk_escalation` (3) points. NPS older than `nps_max_age_days` (183) is not counted. Invoices a receipt probably pays are not counted as overdue. The 45-day line follows `reminder_vp_day`. "At risk" in Radar means a red badge (33 renewals, $810k); the pitch's 30 accounts ($766k) are the renewals under 50% seat use, and the acceptance figure is renamed to say so.
+- **Leads.** J5 compares with the previous submission (20 more repeats caught, none with an opportunity, precision still 100%). Companies of 1 to 9 staff go to the SDR to check fit (the ICP starts at 10). An overridden lead is routed and scored for its new lane.
+- **Names and aliases.** A confirmed name that would also point at another customer (another customer's name, the first word of other names, another customer's payer name, or confirmed for two customers) is refused and listed. Receipts use only payer-name fixes confirmed by two people. Lead names differing only in case, "&" or a suffix are no longer fixes: on the data room that is all 45 of them, so the lead-name fix list is empty. Search lists every match unless only one customer matches.
+- **Inputs.** In production the repo's test copies of the Sheet exports are never used. An export days behind the AR date is a warning, and a week behind stops the run (`--allow-stale` overrides). Tickets from a sanitiser before 2.1 are a warning.
+- **Shadow week report.** A mark is reported in exactly one daily update. A rule over the line on fewer than 5 reviewed rows is shown as "rewrite? few rows".
+- **Sheet.** Protections keep only the script's account. Sharing with the whole company is refused like "anyone with the link". Config and Top-50 warn before an edit. The Daily summary lists card write-offs and archived marks.
+
 ### WP2. The AR Specialist's Google Sheet (before Monday)
 
 Built by the Account Radar team. It is fed from the same run as the web app. The AR Specialist works in the Sheet and never needs Python or the app.

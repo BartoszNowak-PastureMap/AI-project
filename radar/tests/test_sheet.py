@@ -88,6 +88,7 @@ class PureHelpers(unittest.TestCase):
         self.assertEqual(decide(verdict='agree')['row']['lane'], '')
         self.assertEqual(decide(verdict='agree', lane='WAIT')['action'], 'wait')            # agree keeps the rule's lane
         self.assertEqual(decide(verdict='disagree', lane='NOPE', reason='x')['action'], 'wait')
+        self.assertEqual(decide(verdict='disagree', lane='WAIT', reason='ok')['action'], 'wait')   # too short
         self.assertEqual(decide(verdict='maybe')['action'], 'wait')
         self.assertEqual(decide(verdict='agree', who='')['action'], 'wait')                 # no name, no log
         self.assertEqual(decide(verdict='')['action'], 'clear')
@@ -143,6 +144,7 @@ class RoundTrip(unittest.TestCase):
         cls.agree = next(r for r in wl if r['lane_key'] == 'check')
         cls.card = next(r for r in wl if r['lane_key'] == 'card')
         cls.k2 = next(r for r in wl if r['rule'] == 'K2')
+        cls.sent = [r for r in wl if r['lane_key'] == 'standard'][1]          # she sent this reminder and ticked Done
         lane_wait = next(l['name'] for l in run_json(cls.home)['lanes'] if l['key'] == 'wait')
         cls.state = harness(dict(home=cls.home, today='2026-10-31', steps=[
             {'call': 'setUp'},
@@ -158,6 +160,7 @@ class RoundTrip(unittest.TestCase):
             edit('Check log', cls.k2['invoice_id'], row=2, column='invoice_id'),
             edit('Check log', '1', row=2, column='minutes'),
             edit('Check log', 'no issue - chased', row=2, column='outcome'),
+            edit('Worklist', True, invoice=cls.sent['invoice_id'], column='Done'),
             {'call': 'exportToRadar'},
         ]))
         cls.lane_wait = lane_wait
@@ -201,7 +204,25 @@ class RoundTrip(unittest.TestCase):
         ck = read_csv(os.path.join(self.home, 'from_sheet', 'check_log.csv'))
         self.assertEqual(ck[0]['rule'], 'K2')                       # filled from the Worklist
         self.assertEqual(sorted(os.listdir(os.path.join(self.home, 'from_sheet'))),
-                         ['batch_approvals.csv', 'check_log.csv', 'config.csv', 'overrides.csv', 'time_log.csv', 'top50.csv'])
+                         ['batch_approvals.csv', 'check_log.csv', 'config.csv', 'done_log.csv', 'overrides.csv',
+                          'time_log.csv', 'top50.csv'])
+
+    def test_done_is_logged_and_remembered_next_run(self):
+        log = read_csv(os.path.join(self.home, 'from_sheet', 'done_log.csv'))
+        self.assertEqual([(d['invoice_id'], d['done'], d['step'], d['who']) for d in log],
+                         [(self.sent['invoice_id'], 'TRUE', self.sent['step'], USER)])
+        row = self.after[self.sent['invoice_id']]
+        self.assertEqual(row['done_on'], '2026-10-31')
+        self.assertIn('reminder was sent on 2026-10-31', row['action'])
+
+    def test_protections_keep_only_the_script_account(self):
+        prot = self.state['protections']
+        for tab in ('Worklist', 'Overrides', 'Done log'):
+            hard = [p for p in prot[tab] if p['warningOnly'] is False]
+            self.assertTrue(hard, tab)
+            for p in hard:
+                self.assertEqual((p['editors'], p['domainEdit']), (['installer@example.com', 'owner@example.com'], False), tab)
+        self.assertEqual([p['warningOnly'] for p in prot['Config'] + prot['Top-50']], [True, True])
 
     def test_engine_columns_protected_and_triggers_installed(self):
         prot = self.state['protections']
@@ -227,6 +248,8 @@ class RoundTrip(unittest.TestCase):
         self.assertEqual(summary['Data as of'], '2026-10-31')
         self.assertEqual(summary['Total'].split(' · ')[0], str(len(self.after)))
         self.assertEqual(head[-5:], ['Agree / disagree', 'Correct lane', 'Reason', 'Done', 'Logged'])
+        self.assertEqual(rows[self.sent['invoice_id']]['Done'], 'TRUE')          # still ticked after the import
+        self.assertEqual(rows[self.std['invoice_id']]['Done'], 'FALSE')
 
 
 @unittest.skipUnless(NODE, 'Node is not installed')
@@ -241,6 +264,11 @@ class Guards(unittest.TestCase):
                            steps=[{'call': 'setUp'}, {'call': 'importTodaysRun'}]))
         self.assertEqual(dev['results'][1]['value'], True)
         self.assertTrue(any(r[0] == 'DEVELOPMENT' for r in dev['tabs']['Daily summary']))
+
+    def test_company_wide_sharing_refuses_to_import(self):
+        for sharing in ('DOMAIN', 'DOMAIN_WITH_LINK'):
+            st = harness(dict(home=new_home(), today='2026-10-31', sharing=sharing, steps=[{'call': 'importTodaysRun'}]))
+            self.assertIn('everyone in the company', st['errors'][0])
 
     def test_publicly_shared_sheet_refuses_to_import(self):
         st = harness(dict(home=new_home(), today='2026-10-31', sharing='ANYONE_WITH_LINK',

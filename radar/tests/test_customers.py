@@ -187,6 +187,22 @@ class Risk(unittest.TestCase):
         self.cfg['risk_low_seat_use'] = '5'
         self.assertEqual(self.pts(seat=0.1)[0], 5)
 
+    def test_escalation_counts_open_or_solved(self):
+        t = dict(ticket_id='T1', created_at='2026-09-01 10:00', status='solved',
+                 body='We are leaving. [esc: moving off ledgerline]')
+        pts, why = renewals.risk(self.cfg, 0.9, 0, [], None, [t])
+        self.assertEqual(pts, 3)
+        self.assertIn('Ticket T1 (2026-09-01, solved) has an escalation phrase (moving off ledgerline): +3', why)
+
+    def test_old_nps_does_not_count(self):
+        as_of = dt.date(2026, 10, 31)
+        self.assertTrue(renewals.nps_counts(self.cfg, dict(responded_on='2026-06-01'), as_of))
+        self.assertFalse(renewals.nps_counts(self.cfg, dict(responded_on='2026-01-15'), as_of))
+
+    def test_over_45_follows_the_vp_day(self):
+        self.cfg['reminder_vp_day'] = '60'
+        self.assertEqual(self.pts(overdue_days=(50,))[0], 1)
+
 
 class RenewalRadar(unittest.TestCase):
     def test_window_rank_and_status(self):
@@ -269,7 +285,10 @@ class EveryNameLinks(unittest.TestCase):
         return set(re.findall(r'href="/customer/(C\d+)"', html))
 
     def test_collections(self):
-        self.assertEqual(self.links('/collections'), {r['customer_id'] for r in rows(out('worklist.csv'))})
+        # The worklist, plus the receipts waiting to be applied (their payer resolved to a customer).
+        want = {r['customer_id'] for r in rows(out('worklist.csv'))} | \
+            {r['customer_id'] for r in rows(out('receipts.csv')) if r['customer_id']}
+        self.assertEqual(self.links('/collections'), want)
 
     def test_renewals(self):
         self.assertEqual(self.links('/renewals'), {r['customer_id'] for r in rows(out('renewals.csv'))})

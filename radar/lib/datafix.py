@@ -4,6 +4,8 @@ import datetime as dt
 from .identity import compact, email_domain, is_free_mail, std_name
 
 BILLING_FIRST = ('billing', 'admin')
+# Fixes whose evidence is another name for the customer: confirming one records the names as aliases.
+ALIAS_FIX_TYPES = {'payer_name', 'name_lead', 'name_ar', 'name_ticket'}
 
 
 def _fix(fix_type, key, customer_id, customer_name, problem, suggestion, evidence=''):
@@ -74,8 +76,8 @@ def name_mismatches(data, identity):
         cid = identity.resolve_email(l['email'])
         if not cid or not l['company']:
             continue
-        if l['company'].strip() != cust[cid]['name']:
-            lead_seen.setdefault(cid, set()).add(l['company'])
+        if std_name(l['company']) != std_name(cust[cid]['name']):     # "Hume Consulting LLP" = "Hume Consulting"
+            lead_seen.setdefault(cid, set()).add(l['company'].strip())
     for cid, names in sorted(lead_seen.items()):
         c = cust[cid]
         out.append(_fix('name_lead', cid, cid, c['name'],

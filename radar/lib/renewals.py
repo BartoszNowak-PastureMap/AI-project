@@ -1,6 +1,9 @@
 """Seat use, risk points, health badge and the renewal radar (WP5). Weights come from config and are shown on each row."""
 import collections
 import datetime as dt
+import re
+
+ESC_MARKER = re.compile(r' \[esc: ([^\]]*)\]\s*$')
 
 
 def usage_by_customer(data):
@@ -33,6 +36,25 @@ def latest_nps(data):
     return out
 
 
+def nps_counts(cfg, nps_row, as_of):
+    """An NPS answer counts in health only while it is recent (nps_max_age_days)."""
+    if not nps_row or as_of is None:
+        return bool(nps_row)
+    age = (as_of - dt.date.fromisoformat(nps_row['responded_on'][:10])).days
+    return age <= cfg.num('nps_max_age_days')
+
+
+def escalations_by_customer(data, cfg):
+    """Tickets with an escalation marker (cancelling, not renewing, legal action, a chargeback), open or solved,
+    created within escalation_lookback_days. Newest first."""
+    since = data.as_of - dt.timedelta(days=cfg.num('escalation_lookback_days'))
+    out = collections.defaultdict(list)
+    for t in sorted(data.tickets, key=lambda t: t['created_at'], reverse=True):
+        if ESC_MARKER.search(t['body'] or '') and t['created_at'][:10] >= since.isoformat():
+            out[t['customer_id']].append(t)
+    return out
+
+
 def overdue_by_customer(data):
     out = collections.defaultdict(list)
     for a in data.ar:
@@ -49,8 +71,8 @@ def open_tickets_by_customer(data):
     return out
 
 
-def risk(cfg, seat, n_open_tickets, overdue_rows, nps_row):
-    """Returns (points, [reasons])."""
+def risk(cfg, seat, n_open_tickets, overdue_rows, nps_row, escalations=()):
+    """Returns (points, [reasons]). nps_row is passed only when it is recent enough to count."""
     pts, why = 0, []
     if seat is None:
         why.append('No product usage data, so seat use is unknown: +0')
@@ -64,13 +86,19 @@ def risk(cfg, seat, n_open_tickets, overdue_rows, nps_row):
         why.append(f'{n_open_tickets} open ticket(s): +{p}')
     if overdue_rows:
         worst = max(int(a['days_past_due']) for a in overdue_rows)
-        p = cfg.num('risk_overdue_over_45') if worst > 45 else cfg.num('risk_overdue_invoice')
+        p = cfg.num('risk_overdue_over_45') if worst > cfg.num('reminder_vp_day') else cfg.num('risk_overdue_invoice')
         pts += p
         why.append(f'{len(overdue_rows)} overdue invoice(s), oldest {worst} days: +{p}')
     if nps_row and int(nps_row['score']) <= 6:
         p = cfg.num('risk_detractor')
         pts += p
         why.append(f'Latest NPS {nps_row["score"]} ({nps_row["responded_on"]}): +{p}')
+    if escalations:
+        t = escalations[0]
+        p = cfg.num('risk_escalation')
+        pts += p
+        why.append(f'Ticket {t["ticket_id"]} ({t["created_at"][:10]}, {t["status"]}) has an escalation phrase '
+                   f'({ESC_MARKER.search(t["body"]).group(1)}): +{p}')
     return pts, why
 
 
@@ -113,3 +141,16 @@ def churn_backtest(data, cfg):
         out.append(dict(customer_id=c['customer_id'], name=c['name'], churn_date=c['churn_date'],
                         churn_reason=c['churn_reason'], month=target, seat_use=s, badge_seat_only=badge(cfg, pts)))
     return out
+
+
+def seat_line_today(data, cfg):
+    """The other side of the back-test: how many active accounts sit under the seat-use line today. A signal that
+    marks most churners is only useful if it does not also mark most of the customers who stay."""
+    usage = usage_by_customer(data)
+    active = [c for c in data.customers if c['status'] == 'active']
+    under = 0
+    for c in active:
+        hist = usage.get(c['customer_id'])
+        s = seat_use(hist[-1]) if hist else None
+        under += s is not None and s < float(cfg['seat_use_low'])
+    return dict(active=len(active), active_under_half=under)

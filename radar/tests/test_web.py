@@ -55,7 +55,14 @@ class Pages(unittest.TestCase):
         self.assertIn('true of <b>', ren)   # the churn back-test sentence is filled from the run
 
     def test_search_resolves_payer_alias(self):
-        r = self.c.get('/search?q=HUME')
+        # HUME is a payer alias of C1210, but other customers' names contain it too: list them, alias match first.
+        html = self.c.get('/search?q=HUME').get_data(as_text=True)
+        ids = re.findall(r'/customer/(C\d+)', html)
+        self.assertEqual(ids[0], 'C1210')
+        self.assertGreater(len(set(ids)), 1)
+
+    def test_search_with_one_match_goes_straight_to_the_customer(self):
+        r = self.c.get('/search?q=C1210')
         self.assertEqual(r.status_code, 302)
         self.assertTrue(r.headers['Location'].endswith('/customer/C1210'))
 

@@ -50,8 +50,10 @@
   <td class="num" data-sort="{{ r.days_past_due }}">{{ r.days_past_due }}{% if r.card_countdown != '' %}<span class="sub"><span class="countdown" title="Stripe writes this off automatically. Radar cannot stop it.">{{ ui.icon('clock', 's') }}write-off in {{ r.card_countdown }}d</span></span>{% endif %}</td>
   <td><div class="clamp">{{ r.why }}</div>
     {% if r.override_note %}<div class="callout override">{{ ui.icon('pen', 's') }}<span>{{ r.override_note }}</span></div>{% endif %}
-    {% if r.facts_changed %}<div class="callout bad">{{ ui.icon('alert', 's') }}<span><b>{{ r.facts_changed }}</b></span></div>{% endif %}</td>
+    {% if r.facts_changed %}<div class="callout bad">{{ ui.icon('alert', 's') }}<span><b>{{ r.facts_changed }}</b></span></div>{% endif %}
+    {% if r.notes %}<div class="callout warn">{{ ui.icon('info', 's') }}<span><b>Also check:</b> {{ r.notes }}</span></div>{% endif %}</td>
   <td><div class="clamp">{{ r.action }}</div>
+    {% if r.done_note %}<span class="pill {{ 'ok' if r.done_on else 'info' }} wrap" style="margin-top:4px">{{ ui.icon('check', 's') }}{{ r.done_note }}</span>{% endif %}
     {% if r.card_action and r.lane_key != 'card' %}<span class="pill warn" style="margin-top:4px">{{ ui.icon('card', 's') }}Card: {{ r.card_action }}</span>{% endif %}</td>
   <td><div class="row-actions"><button class="btn ghost sm" type="button" data-detail="ev-{{ r.invoice_id }}" data-title="{{ r.invoice_id }} · {{ r.customer }}">Evidence {{ ui.icon('arrow', 's') }}</button></div>
     <template id="ev-{{ r.invoice_id }}">
@@ -69,7 +71,8 @@
         {% if r.other_overdue %}<dt>Also overdue</dt><dd>{{ r.other_overdue }}</dd>{% endif %}
       </dl>
       <div class="detail-block"><h3>Why it is in this lane</h3><p>{{ r.why }}</p></div>
-      <div class="detail-block"><h3>Next action</h3><p>{{ r.action }}</p></div>
+      {% if r.notes %}<div class="detail-block"><h3>Also check</h3><p>{{ r.notes }}</p></div>{% endif %}
+      <div class="detail-block"><h3>Next action</h3><p>{{ r.action }}</p>{% if r.done_note %}<p class="small">{{ r.done_note }}</p>{% endif %}</div>
       {% set dr = drafts.get(r.invoice_id) %}{% if dr %}<div class="detail-block"><h3>Batch draft <span class="mono small">{{ dr.template }}</span></h3>
         {% if dr.draft %}<pre class="plain-text">{{ dr.draft }}</pre><p class="small muted">She reads it and sends it herself. Radar sends nothing.</p>{% else %}<p class="small">{{ dr.blocked }}</p>{% endif %}</div>{% endif %}
       {% set ap = approvals.get(r.invoice_id) %}{% if ap %}<p class="small"><span class="pill ok">batch-approved</span> {{ ap.approved_by }}, {{ ap.approved_at }}</p>{% endif %}
@@ -78,6 +81,33 @@
 </tbody></table></div></div>
 {% else %}
 <div class="card">{{ ui.empty('No invoices here', 'No overdue invoice matches this lane and account manager.', 'check') }}</div>
+{% endif %}
+
+{% set wo = run.card_writeoffs or [] %}
+<h2 id="writeoffs">Card write-offs in the next 70 days <span class="pill">{{ wo|length }}</span></h2>
+{% if wo %}
+<p class="small muted">Stripe writes a failed card off automatically on day {{ (run.config or {}).card_day_writeoff or 150 }}; Radar cannot stop it. Each needs a decision before then: the VP Finance approves write-offs up to $2,000.</p>
+<div class="table-card static"><div class="table-scroll"><table class="sortable"><thead><tr><th>Invoice</th><th>Customer</th><th class="num">Amount</th><th class="num">Days past due</th><th class="num">Days left</th><th>Lane</th><th>Card step</th></tr></thead><tbody>
+{% for w in wo %}<tr><td class="mono"><a href="#{{ w.invoice_id }}">{{ w.invoice_id }}</a></td><td><a href="{{ url_for('customer', cid=w.customer_id) }}">{{ w.customer }}</a></td>
+  <td class="num" data-sort="{{ w.amount }}">{{ w.amount|money }}{% if w.over_limit %} <span class="pill warn">over $2,000</span>{% endif %}</td><td class="num">{{ w.days_past_due }}</td>
+  <td class="num"><span class="countdown">{{ w.days_left }}d</span></td><td>{{ w.lane }}</td><td>{{ w.action }}</td></tr>{% endfor %}
+</tbody></table></div></div>
+{% else %}
+<div class="card">{{ ui.empty('No write-offs coming up', 'No failed card reaches the automatic write-off in the next 70 days.', 'check') }}</div>
+{% endif %}
+
+<h2 id="receipts">Receipts waiting to be applied <span class="pill">{{ receipts|length }}</span></h2>
+{% if receipts %}
+<p class="small muted">Money in the bank that QuickBooks has not applied to an invoice. Apply the overdue ones first: until then the invoice looks unpaid and a reminder could go to someone who has paid.</p>
+<div class="table-card static"><div class="table-scroll"><table class="sortable"><thead><tr><th>Payment</th><th>Received</th><th class="num">Amount</th><th>Payer</th><th>Customer</th><th>Invoice</th><th>What to do</th></tr></thead><tbody>
+{% for p in receipts %}<tr><td class="mono">{{ p.payment_id }}</td><td class="tnum">{{ p.received_date }}</td><td class="num" data-sort="{{ p.amount }}">{{ p.amount|money }}</td>
+  <td>{{ p.payer_name }}{% if p.memo %}<span class="sub">Memo: {{ p.memo }}</span>{% endif %}</td>
+  <td>{% if p.customer_id %}<a href="{{ url_for('customer', cid=p.customer_id) }}">{{ p.customer }}</a>{% else %}<span class="muted">not resolved</span>{% endif %}</td>
+  <td class="mono">{% if p.invoice_id %}{% if p.invoice_status == 'overdue' %}<a href="#{{ p.invoice_id }}">{{ p.invoice_id }}</a>{% else %}{{ p.invoice_id }}{% endif %}<span class="sub">{{ p.invoice_status }}</span>{% endif %}{% if p.others %}<span class="sub">also: {{ p.others }}</span>{% endif %}</td>
+  <td>{{ p.outcome }}</td></tr>{% endfor %}
+</tbody></table></div></div>
+{% else %}
+<div class="card">{{ ui.empty('No unapplied receipts', 'Every receipt in the payments export is applied to an invoice.', 'check') }}</div>
 {% endif %}
 
 <h2 id="overrides">Overrides from the Sheet <span class="pill">read-only here</span></h2>

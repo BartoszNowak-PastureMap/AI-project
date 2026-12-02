@@ -85,10 +85,15 @@ def _valid_marks(override_log, start, end):
     return latest, skipped
 
 
-def week_overrides(snapshot_rows, override_log, lane_name, start, end, threshold=reports.OVERRIDE_REWRITE_AT):
+MIN_REVIEWED = 5      # below this many reviewed rows a rate over the line is shown, but is too few to rewrite on
+
+
+def week_overrides(snapshot_rows, override_log, lane_name, start, end, threshold=reports.OVERRIDE_REWRITE_AT,
+                   aliases=None):
     """snapshot_rows: {date: [worklist rows]}. Rows shown = distinct invoices the tool showed under each rule and
     lane during the week. Reviewed = invoices she marked agree or disagree that week (her latest mark), counted
-    against the rule and lane the Sheet recorded when she marked it. Rate = disagreements / reviewed."""
+    against the rule and lane the Sheet recorded when she marked it (a lane renamed since is found through aliases:
+    {old name in lower case: key}). Rate = disagreements / reviewed."""
     shown = collections.defaultdict(set)
     seen = {}                                   # invoice -> (rule, lane_key) as last shown in the week
     days = sorted(d for d in snapshot_rows if start <= d <= end)
@@ -102,7 +107,7 @@ def week_overrides(snapshot_rows, override_log, lane_name, start, end, threshold
     disagreements = []
     for iid, m in marks.items():
         rule = (m.get('original_rule') or '').strip() or (seen.get(iid) or ('?', ''))[0]
-        lane = lane_key_for(m.get('original_lane'), lane_name) or (seen.get(iid) or ('', ''))[1]
+        lane = lane_key_for(m.get('original_lane'), lane_name, aliases) or (seen.get(iid) or ('', ''))[1]
         reviewed[(rule, lane)].add(iid)
         if m['verdict'] == 'disagree':
             disagreed[(rule, lane)].add(iid)
@@ -115,7 +120,8 @@ def week_overrides(snapshot_rows, override_log, lane_name, start, end, threshold
         n, rv, dg = len(shown[k]), len(reviewed[k]), len(disagreed[k])
         rate = dg / rv if rv else None
         rows.append(dict(rule=k[0], lane_key=k[1], lane=lane_name.get(k[1], k[1]), shown=n, reviewed=rv, disagreed=dg,
-                         coverage=rv / n if n else None, rate=rate, rewrite=rate is not None and rate > threshold))
+                         coverage=rv / n if n else None, rate=rate, rewrite=rate is not None and rate > threshold,
+                         few=rv < MIN_REVIEWED))
     lanes = []
     for lk in order:
         rs = [r for r in rows if r['lane_key'] == lk]
@@ -124,18 +130,20 @@ def week_overrides(snapshot_rows, override_log, lane_name, start, end, threshold
         n, rv, dg = (sum(r[f] for r in rs) for f in ('shown', 'reviewed', 'disagreed'))
         lanes.append(dict(lane_key=lk, lane=lane_name[lk], shown=n, reviewed=rv, disagreed=dg,
                           coverage=rv / n if n else None, rate=dg / rv if rv else None,
-                          rewrite=bool(rv) and dg / rv > threshold, rules=[r['rule'] for r in rs]))
+                          rewrite=bool(rv) and dg / rv > threshold, few=rv < MIN_REVIEWED,
+                          rules=[r['rule'] for r in rs]))
     tot_rv, tot_dg, tot_n = (sum(r[f] for r in rows) for f in ('reviewed', 'disagreed', 'shown'))
     return dict(start=start.isoformat(), end=end.isoformat(), days=[d.isoformat() for d in days], rows=rows,
                 lanes=lanes, threshold=threshold, skipped=skipped,
                 disagreements=sorted(disagreements, key=lambda x: (x['date'], x['invoice_id'])),
                 total=dict(shown=tot_n, reviewed=tot_rv, disagreed=tot_dg, coverage=tot_rv / tot_n if tot_n else None,
                            rate=tot_dg / tot_rv if tot_rv else None),
-                rewrite_rules=[r['rule'] for r in rows if r['rewrite']])
+                rewrite_rules=[r['rule'] for r in rows if r['rewrite']],
+                few_rules=[r['rule'] for r in rows if r['rewrite'] and r['few']], min_reviewed=MIN_REVIEWED)
 
 
 def weekly_history(snapshot_rows, override_log, lane_name, first_start, as_of, threshold=reports.OVERRIDE_REWRITE_AT,
-                   lanes=AUTO_SEND_LANES):
+                   lanes=AUTO_SEND_LANES, aliases=None):
     """One entry per 7-day week from first_start to as_of: the override rate on the lanes auto-send would send from.
     The auto-send gate needs four weeks in a row under 5%."""
     out = []
@@ -143,7 +151,7 @@ def weekly_history(snapshot_rows, override_log, lane_name, first_start, as_of, t
     while ws <= as_of:
         we = min(ws + dt.timedelta(days=6), as_of)
         w = week_overrides({d: r for d, r in snapshot_rows.items() if ws <= d <= we}, override_log, lane_name, ws, we,
-                           threshold)
+                           threshold, aliases)
         sel = [l for l in w['lanes'] if l['lane_key'] in lanes]
         rv, dg = sum(l['reviewed'] for l in sel), sum(l['disagreed'] for l in sel)
         out.append(dict(week_start=ws.isoformat(), week_end=we.isoformat(), complete=(we - ws).days == 6,
@@ -181,11 +189,13 @@ def week_lead_overrides(lead_rows, override_rows, start, end, threshold=reports.
 
 
 def new_marks(override_log, since, until):
-    """Marks dated from the previous run's date to this run's (inclusive), for the daily update."""
+    """Marks dated from the previous run's date up to, not including, this run's date, for the daily update. Each
+    date falls in exactly one run's window, so no mark is reported twice (a mark made this morning before the run is
+    reported tomorrow)."""
     out = []
     for r in override_log:
         d = _date(r.get('date'))
-        if d and since <= d <= until and (r.get('invoice_id') or '').strip():
+        if d and since <= d < until and (r.get('invoice_id') or '').strip():
             out.append(dict(r, verdict=(r.get('verdict') or 'disagree').strip().lower(), day=d.isoformat()))
     return out
 
@@ -288,7 +298,8 @@ def end_of_week(week, hours, baseline, check, model, weeks_run=1):
     ]
     return dict(week=dict(start=week['start'], end=week['end'], days=week['days']), hours=hours, baseline=baseline,
                 steps=steps, on_measured=on_measured, overrides=dict(lanes=week['lanes'], total=week['total'], threshold=week['threshold'],
-                                            rewrite_rules=week['rewrite_rules']),
+                                            rewrite_rules=week['rewrite_rules'], few_rules=week.get('few_rules', []),
+                                            min_reviewed=week.get('min_reviewed', MIN_REVIEWED)),
                 check=check, decisions=decisions,
                 model=dict(totals=model['totals'], on_baseline=model['on_baseline'], ratio=model['ratio'],
                            measured_share=model['measured_share'], volume=model['volume']),
@@ -308,11 +319,15 @@ def _pct(x):
 def week_as_text(week):
     lines = [f'OVERRIDES, {week["start"]} to {week["end"]} ({len(week["days"])} run(s))',
              f'Disagree rate = disagreements / rows she reviewed. Under the lighter protocol she marks only the rows '
-             f'she touches, so coverage is shown. Above {week["threshold"]:.0%} the rule is rewritten.', '',
+             f'she touches, so coverage is shown. Above {week["threshold"]:.0%} the rule is rewritten; with fewer than '
+             f'{week.get("min_reviewed", MIN_REVIEWED)} reviewed rows the rate is too few to rewrite on, so her '
+             'reasons are read first.', '',
              f'{"Lane":24} {"Rule":5} {"Shown":>5} {"Reviewed":>8} {"Coverage":>8} {"Disagreed":>9} {"Rate":>5}']
     for r in week['rows']:
         lines.append(f'{r["lane"][:24]:24} {r["rule"]:5} {r["shown"]:5} {r["reviewed"]:8} {_pct(r["coverage"]):>8} '
-                     f'{r["disagreed"]:9} {_pct(r["rate"]):>5}' + ('  REWRITE' if r['rewrite'] else ''))
+                     f'{r["disagreed"]:9} {_pct(r["rate"]):>5}'
+                     + (('  REWRITE?' + f' (only {r["reviewed"]} reviewed)') if r['rewrite'] and r.get('few')
+                        else '  REWRITE' if r['rewrite'] else ''))
     t = week['total']
     lines.append(f'{"All":24} {"":5} {t["shown"]:5} {t["reviewed"]:8} {_pct(t["coverage"]):>8} {t["disagreed"]:9} '
                  f'{_pct(t["rate"]):>5}')

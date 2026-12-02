@@ -68,6 +68,14 @@ DELIBERATE = {
     'INV-25539': {'lane', 'rule', 'why', 'action'},
     # WP1.4: the >$2,000 write-off path is to be confirmed by the VP Finance.
     'INV-25973': {'why', 'action'},
+    # Review fix: a memo that names the invoice decides between same-amount candidates (and says so).
+    'INV-25845': {'why'},
+    'INV-25867': {'why'},
+    # Review fix: "account" followed by words is not a bank detail; the snippet keeps "account manager".
+    'INV-25765': {'why'},
+    # Review fix: past 45 days, every lane that may lead to a reminder says the next one goes to the VP Finance.
+    'INV-25662': {'action'}, 'INV-25711': {'action'}, 'INV-25712': {'action'}, 'INV-25718': {'action'},
+    'INV-25730': {'action'},
 }
 CARD_ACTION_CHANGED = 'WP1.4: card actions name the step for the plan (call for Growth, a note otherwise)'
 
@@ -85,6 +93,33 @@ class GoldenWorklist(unittest.TestCase):
                 if col not in allowed:
                     self.assertEqual(g[col], now[iid][col], f'{iid} {col}')
         self.assertEqual(now['INV-25539']['rule'], 'K2')
+
+
+class SheetInputs(unittest.TestCase):
+    def test_repo_fixtures_stand_in_only_on_a_dev_run(self):
+        from radar import run_daily
+        p = dict(from_sheet=tempfile.mkdtemp())
+        fixture = os.path.join(RADAR, 'top50.csv')
+        self.assertIsNone(run_daily.sheet_file(p, 'top50.csv', fixture))
+        self.assertEqual(run_daily.sheet_file(p, 'top50.csv', fixture, dev=True), fixture)
+
+    def test_lane_names_are_remembered_across_runs(self):
+        from radar import run_daily
+        from radar.lib.config import Config
+        prev = os.path.join(tempfile.mkdtemp(), 'run.json')
+        with open(prev, 'w', encoding='utf-8') as f:
+            json.dump(dict(lanes=[dict(key='wait', name='NOT YET')], lane_history={'parked': 'hold'}), f)
+        hist = run_daily.lane_history(prev, Config())
+        self.assertEqual((hist['not yet'], hist['parked'], hist['wait']), ('wait', 'hold', 'wait'))
+
+    def test_sanitiser_version_check(self):
+        from radar import run_daily
+        self.assertTrue(run_daily.sanitiser_version_ok({'2.1', '2.10'}))
+        self.assertFalse(run_daily.sanitiser_version_ok({'2.0', '2.1'}))
+
+    def test_data_room_exports_are_fresh_for_their_date(self):
+        stale = [f for f in json.load(open(out('run.json')))['warnings'] if 'looks stale' in f]
+        self.assertEqual(stale, [])
 
 
 class ReadOnly(unittest.TestCase):
@@ -148,7 +183,7 @@ class Acceptance(unittest.TestCase):
         cls.fig = {f['figure']: f for f in json.load(open(out('run.json')))['acceptance']}
 
     def test_matching_figures(self):
-        for name in ('Unapplied receipts', 'Failed cards', 'At-risk renewals', 'Expansion accounts',
+        for name in ('Unapplied receipts', 'Failed cards', 'Renewals under 50% seat use', 'Expansion accounts',
                      'Stale billing contacts', 'Payer name variants'):
             self.assertTrue(self.fig[name]['ok'], f'{name}: {self.fig[name]["got"]}')
 

@@ -8,6 +8,8 @@ import csv
 import datetime
 import os
 
+from radar import sanitise_tickets as _sanitiser
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULTS = os.path.join(HERE, '..', 'config', 'defaults.csv')
 
@@ -22,6 +24,13 @@ OPTIONAL = {'monthly_invoice_count': 'count', 'shadow_week_start': 'date', 'stag
             'stage1_decided_on': 'date', 'stage2_decided_by': 'text', 'stage2_decided_on': 'date',
             'account_managers_told_on': 'date'}
 RANGES = {'collections_stage': (0, 2)}
+# Former defaults: a Sheet value equal to one of these is treated as blank, so the current default applies. The
+# Config tab is seeded from the run once and then kept, so without this an old default would stay in use for good.
+SUPERSEDED = {'escalation_phrases': _sanitiser.OLD_DEFAULT_PHRASES}
+
+
+def _phrases(text):
+    return [p.strip().lower() for p in (text or '').split(';') if p.strip()]
 
 
 def _read(path):
@@ -50,6 +59,11 @@ class Config(dict):
         for k, v in _read(sheet_path).items():
             if k not in defaults:
                 self.notes.append(f'Config: "{k}" is not a setting Radar knows; ignored')
+                continue
+            if v and k in SUPERSEDED and _phrases(v) == _phrases(SUPERSEDED[k]):
+                self.notes.append(f'Config: {k} is the old default list, which held how-to questions as escalations; '
+                                  'the new default is used. Clear this row in the Config tab (or paste the new list), '
+                                  'and Support re-runs the sanitiser.')
                 continue
             problem = self._problem(k, defaults[k], v)
             if problem:

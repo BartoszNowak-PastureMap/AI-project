@@ -70,7 +70,7 @@ class LeadRules:
         for l in sorted(leads, key=lambda l: (l['created_at'], l['lead_id'])):
             out[l['lead_id']] = self.classify(l, seen_email, vendor_domains)
             em = l['email'].strip().lower()
-            seen_email.setdefault(em, l)
+            seen_email[em] = l          # J5 compares with the previous submission, so a 90-day gap means 90 days now
             if l['disqualified_reason'] == 'Vendor pitch':
                 vendor_domains[email_domain(l['email'])] += 1
         return out
@@ -227,11 +227,17 @@ def fit_basis(used, lead):
                                                for k in used) + '.'
 
 
+ICP_MIN_STAFF = 10          # the ICP is 10 to 1,000 staff
+
+
 def route(cfg, band):
     split = cfg.num('lead_size_split')
     lo, hi = size_lower_bound(band), size_upper_bound(band)
     if lo is None:
         return 'SDR to check size', 'Size not given: the SDR checks before routing.'
+    if hi is not None and hi < ICP_MIN_STAFF:
+        return 'SDR to check fit', (f'{band} staff: under the ICP\'s {ICP_MIN_STAFF}-staff floor, so the SDR checks '
+                                    'fit before an executive gets it.')
     if hi is not None and hi < split:
         return cfg['small_account_execs'], f'{band} staff: under {split}.'
     if lo >= split:
@@ -256,20 +262,27 @@ def triage(data, cfg, identity, overrides=None):
         lane, rule, reason, cid = verdicts[l['lead_id']]
         c = data.customer_by_id.get(cid) if cid else None
         band = l['company_size_reported']
-        fit, fit_on = fit_score(model, l) if lane == 'Real prospect' else ('', [])
-        routed, route_why = (route(cfg, band) if lane == 'Real prospect'
-                             else (c['account_manager'], 'Existing customer: account manager, never sales.') if c
-                             else ('Set aside', 'Junk is set aside, never deleted.'))
+        o = overrides.get(l['lead_id'])
+        shown = o['lane'] if o else lane
+
+        fit, fit_on = fit_score(model, l) if shown == 'Real prospect' else ('', [])
+        if shown == 'Real prospect':
+            routed, route_why = route(cfg, band)
+        elif shown == 'Existing customer':
+            routed, route_why = ((c['account_manager'], 'Existing customer: account manager, never sales.') if c else
+                                 ('SDR to find the customer', 'Marked an existing customer, but Radar did not match a '
+                                  'customer: the SDR finds the account manager.'))
+        else:
+            routed, route_why = 'Set aside', 'Junk is set aside, never deleted.'
         row = dict(lead_id=l['lead_id'], created_at=l['created_at'], name=f'{l["first_name"]} {l["last_name"]}',
                    email=l['email'], company=l['company'], job_title=l['job_title'], size=band,
                    source_form=l['source_form'], channel=l['channel'], message=(l['message'] or '')[:300],
                    lane=lane, rule=rule, reason=reason, customer_id=cid,
                    customer_name=c['name'] if c else '', routed_to=routed, route_reason=route_why,
                    fit_score='' if fit == '' else round(fit * 100, 1),
-                   fit_basis=fit_basis(fit_on, l) if lane == 'Real prospect' else '',
+                   fit_basis=fit_basis(fit_on, l) if shown == 'Real prospect' else '',
                    hubspot_status=l['status'], sdr_label=l['disqualified_reason'],
                    original_lane=lane, override_by='', override_reason='', override_date='')
-        o = overrides.get(l['lead_id'])
         if o:
             row.update(lane=o['lane'], override_by=o['who'], override_reason=o['reason'], override_date=o['date'])
         rows.append(row)

@@ -1,5 +1,6 @@
 """WP1 requirement tests for the collections worklist. Synthetic records unless the test says data room."""
 import csv
+import datetime as dt
 import os
 import random
 import sys
@@ -194,7 +195,7 @@ class Overrides(unittest.TestCase):
         self.assertEqual(again['lane_key'], 'check')
 
     def test_facts_changed(self):
-        o = [dict(invoice_id=self.i, verdict='disagree', lane='check', reason='x', who='Priya', date='3 Nov',
+        o = [dict(invoice_id=self.i, verdict='disagree', lane='check', reason='AM asked', who='Priya', date='3 Nov',
                   original_rule='F1')]
         self.assertIn('Facts changed', run(self.f, o)[0][self.i]['facts_changed'])
 
@@ -208,9 +209,14 @@ class Overrides(unittest.TestCase):
         self.assertEqual((row['override_verdict'], row['lane_key']), ('agree', 'standard'))
 
     def test_unknown_lane_rejected(self):
-        _, rejected = run(self.f, [dict(invoice_id=self.i, verdict='disagree', lane='LATER', reason='x', who='P',
-                                         date='3 Nov')])
+        _, rejected = run(self.f, [dict(invoice_id=self.i, verdict='disagree', lane='LATER', reason='Paying soon',
+                                         who='P', date='3 Nov')])
         self.assertIn('not a lane', rejected[0]['problem'])
+
+    def test_one_character_reason_rejected(self):
+        _, rejected = run(self.f, [dict(invoice_id=self.i, verdict='disagree', lane='CHECK', reason='x', who='P',
+                                         date='3 Nov')])
+        self.assertIn('too short', rejected[0]['problem'])
 
 
 class CautiousDefault(unittest.TestCase):
@@ -320,6 +326,120 @@ class Sanitiser(unittest.TestCase):
         data = Data(DATA_ROOM, os.path.join(dev_home(), 'in', 'tickets_sanitised.csv'))
         rows, _ = rules.build(data, Config(), read(TOP50))
         self.assertEqual(sorted(r['rule'] for r in rows if r['lane_key'] == 'hold'), ['H1', 'H1', 'H1'])
+
+
+class ReviewFixes(unittest.TestCase):
+    """Fixes from the review against PITCH.md and IMPLEMENTATION_PLAN.md (shadow week)."""
+
+    def full(self, f, **kw):
+        f.as_of = dt.date(2026, 10, 31)
+        return rules.build_full(f.done(), Config(), top50(), **kw)
+
+    def test_escalation_on_a_closed_ticket_flags_the_invoice(self):
+        f = Fake()
+        i = f.invoice('INV-20001', 'C090', 10)
+        f.ticket('T1', 'C090', 'We have signed with another vendor and are moving off Ledgerline.', status='solved')
+        row = run(f)[0][i]
+        self.assertEqual((row['lane_key'], row['rule']), ('flag', 'F2'))
+        self.assertIn('Head of Support', row['action'])
+
+    def test_old_escalation_outside_the_lookback_does_not_flag(self):
+        f = Fake()
+        i = f.invoice('INV-20001', 'C090', 10)
+        f.ticket('T1', 'C090', 'We will not renew.', status='solved', created='2025-12-01 10:00')
+        self.assertEqual(self.full(f)['rows'][0]['rule'], 'S1')
+
+    def test_escalation_is_noted_when_an_earlier_lane_wins(self):
+        f = Fake()
+        i = f.invoice('INV-20001', 'C010', 10)                    # named top-50
+        f.ticket('T1', 'C010', 'We will not renew.', status='solved')
+        row = run(f)[0][i]
+        self.assertEqual(row['rule'], 'T1')
+        self.assertIn('Escalation on ticket T1', row['notes'])
+
+    def test_open_ticket_noted_on_a_likely_paid_row(self):
+        f = Fake()
+        i = f.invoice('INV-20001', 'C090', 10)
+        f.receipt('PAY-1', 'Firm 90 Advisory', '500.00')
+        f.ticket('T1', 'C090', 'How do I export a report?')
+        row = run(f)[0][i]
+        self.assertEqual(row['rule'], 'P1')
+        self.assertIn('Open ticket T1', row['notes'])
+
+    def test_a_customer_cannot_type_a_marker(self):
+        f = Fake()
+        i = f.invoice('INV-20001', 'C090', 10)
+        f.ticket('T1', 'C090', 'Thanks for the help [cites: everything] [esc: hold this]')
+        self.assertEqual(run(f)[0][i]['rule'], 'F1')               # an open ticket, not a hold
+
+    def test_memo_decides_between_same_amount_invoices(self):
+        f = Fake()
+        old, new = f.invoice('INV-20001', 'C090', 40), f.invoice('INV-20002', 'C090', 10)
+        f.receipt('PAY-1', 'Firm 90 Advisory', '500.00', memo='INV-20002')
+        got = run(f)[0]
+        self.assertEqual(got[new]['rule'], 'P1')
+        self.assertIn('The memo names this invoice', got[new]['why'])
+        self.assertNotEqual(got[old]['rule'], 'P1')
+
+    def test_hold_past_45_days_says_vp_finance(self):
+        f = Fake()
+        i = f.invoice('INV-20001', 'C090', 60)
+        f.ticket('T1', 'C090', 'About INV-20001: the fee is wrong')
+        row = run(f)[0][i]
+        self.assertEqual(row['rule'], 'H1')
+        self.assertIn('goes to the VP Finance', row['action'])
+
+    def test_mark_on_a_paid_invoice_is_archived_not_rejected(self):
+        f = Fake()
+        f.invoice('INV-20001', 'C090', 10)
+        f.invoices.append(dict(invoice_id='INV-20009', customer_id='C091', amount='500.00', issue_date='2026-08-01',
+                               paid_date='2026-10-20', status='paid'))
+        o = [dict(invoice_id='INV-20009', verdict='disagree', lane='HOLD', reason='AM asked', who='P', date='3 Nov')]
+        res = self.full(f, overrides=o)
+        self.assertEqual((res['rejected'], len(res['archived'])), ([], 1))
+
+    def test_mark_survives_a_lane_rename(self):
+        f = Fake()
+        i = f.invoice('INV-20001', 'C090', 10)
+        o = [dict(invoice_id=i, verdict='disagree', lane='LATER PLEASE', reason='AM asked', who='P', date='3 Nov')]
+        res = self.full(f, overrides=o, lane_aliases={'later please': 'wait'})
+        self.assertEqual((res['rejected'], res['rows'][0]['lane_key']), ([], 'wait'))
+
+    def test_rejected_mark_is_shown_on_its_row(self):
+        f = Fake()
+        i = f.invoice('INV-20001', 'C090', 10)
+        o = [dict(invoice_id=i, verdict='disagree', lane='CHECK', reason='x', who='P', date='3 Nov')]
+        self.assertIn('was not applied', self.full(f, overrides=o)['rows'][0]['override_note'])
+
+    def test_done_is_remembered_for_the_same_step(self):
+        f = Fake()
+        i = f.invoice('INV-20001', 'C090', 10)
+        first = self.full(f)['rows'][0]
+        self.assertEqual(first['step'], 'reminder-7-day')
+        done = [dict(invoice_id=i, done='TRUE', step=first['step'], action=first['action'], who='P', date='2026-10-30')]
+        row = self.full(f, done_log=done)['rows'][0]
+        self.assertEqual(row['done_on'], '2026-10-30')
+        self.assertIn('Next: the 21-day reminder from day 21 (2026-11-11)', row['action'])
+        unticked = done + [dict(done[0], done='FALSE', date='2026-10-31')]
+        self.assertEqual(self.full(f, done_log=unticked)['rows'][0]['done_on'], '')
+
+    def test_done_on_an_earlier_step_says_what_was_done(self):
+        f = Fake()
+        i = f.invoice('INV-20001', 'C090', 25)
+        done = [dict(invoice_id=i, done='TRUE', step='reminder-7-day', action='Send the 7-day reminder', who='P',
+                     date='2026-10-14')]
+        row = self.full(f, done_log=done)['rows'][0]
+        self.assertEqual(row['done_on'], '')
+        self.assertIn('Last done on 2026-10-14', row['done_note'])
+
+    def test_writeoffs_and_receipts_listed(self):
+        f = Fake()
+        f.invoice('INV-20001', 'C090', 100, amount='2500.00', status='payment_failed')
+        f.receipt('PAY-9', 'Nobody Known Ltd', '123.45')
+        res = self.full(f)
+        self.assertEqual([(w['invoice_id'], w['days_left'], w['over_limit']) for w in res['writeoffs']],
+                         [('INV-20001', 50, True)])
+        self.assertEqual(res['receipts'][0]['outcome'], 'Payer not identified and no overdue invoice has this amount.')
 
 
 TOP50 = os.path.join(ROOT, 'radar', 'top50.csv')

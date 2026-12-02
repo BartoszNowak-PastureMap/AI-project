@@ -48,7 +48,7 @@ def is_free_mail(domain):
 
 class Identity:
     def __init__(self, data, confirmed_aliases=None):
-        """confirmed_aliases: list of dicts {name, customer_id, confirmations} from the Data fix list."""
+        """confirmed_aliases: list of dicts {name, customer_id, confirmations, fix_type} from the Data fix list."""
         self.data = data
         self.customers = data.customer_by_id
         self.by_std = collections.defaultdict(set)
@@ -72,14 +72,49 @@ class Identity:
         self.ambiguous_aliases = {k for k, v in payer_map.items() if len(v) > 1}
 
         # Aliases confirmed by Sales Ops on /fixes. One confirmation: search, leads, tickets.
-        # Two different people: receipt matching too (a wrong alias puts money on the wrong customer).
+        # Two different people on a payer-name fix: receipt matching too (a wrong alias puts money on the wrong
+        # customer). A name that would point at more than one customer is refused and listed (refused_aliases).
         self.confirmed = {}
         self.confirmed_for_receipts = {}
+        self.refused_aliases = []
+        targets = collections.defaultdict(set)
+        for a in confirmed_aliases or []:
+            targets[compact(a['name'])].add(a['customer_id'])
         for a in confirmed_aliases or []:
             key = compact(a['name'])
+            problem = self.alias_problem(a['name'], a['customer_id'])
+            if not problem and len(targets[key]) > 1:
+                problem = ('it was also confirmed for ' +
+                           ', '.join(sorted(t for t in targets[key] if t != a['customer_id'])))
+            if problem:
+                self.refused_aliases.append(dict(a, problem=problem))
+                continue
             self.confirmed[key] = a['customer_id']
-            if a.get('confirmations', 1) >= 2:
+            if a.get('confirmations', 1) >= 2 and a.get('fix_type', 'payer_name') == 'payer_name':
                 self.confirmed_for_receipts[key] = a['customer_id']
+
+    def alias_problem(self, name, cid):
+        """Why a name cannot be used as another name for customer cid, or None. A confirmed name must point at one
+        customer only: not another customer's name, not the first word(s) of other customers' names, not a payer
+        name whose payments went to someone else."""
+        key, s = compact(name), std_name(name)
+        if not key:
+            return 'the name is empty'
+        others = sorted((self.by_compact.get(key, set()) | self.by_std.get(s, set())) - {cid})
+        if others:
+            return f'it is the name of {self.customers[others[0]]["name"]} ({others[0]})'
+        if s:
+            prefix = [c['customer_id'] for c in self.data.customers
+                      if c['customer_id'] != cid and std_name(c['name']).startswith(s + ' ')]
+            if prefix:
+                return (f'{len(prefix)} other customer name(s) start with it, such as '
+                        f'{self.customers[prefix[0]]["name"]} ({prefix[0]})')
+        if key in self.ambiguous_aliases:
+            return 'payments under this name were applied to more than one customer'
+        if self.aliases.get(key) not in (None, cid):
+            other = self.aliases[key]
+            return f'payments under this name were applied to {self.customers[other]["name"]} ({other})'
+        return None
 
     # --- name variants -------------------------------------------------------------------------
     def payer_variants(self):

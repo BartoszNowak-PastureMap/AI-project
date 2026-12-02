@@ -26,8 +26,24 @@ function display(c) {
   return c.v === null || c.v === undefined ? '' : String(c.v);
 }
 
+// Like Sheets: a new protection starts with the Sheet's editors (so it protects nothing) until editors are removed.
+// The owner and the account running the script cannot be removed.
+const SHEET_EDITORS = ['owner@example.com', 'priya@example.com', 'someone-else@example.com'];
+const user = e => ({ getEmail: () => e });
 class Protection {
-  constructor(sheet, type) { this.sheet = sheet; this.type = type; this.description = ''; this.warningOnly = null; this.open = []; }
+  constructor(sheet, type) {
+    this.sheet = sheet; this.type = type; this.description = ''; this.warningOnly = null; this.open = [];
+    this.editors = SHEET_EDITORS.slice(); this.domainEdit = true;
+  }
+  getEditors() { return this.editors.map(user); }
+  addEditor(u) { const e = typeof u === 'string' ? u : u.getEmail(); if (this.editors.indexOf(e) < 0) this.editors.push(e); return this; }
+  removeEditors(list) {
+    const gone = list.map(u => (typeof u === 'string' ? u : u.getEmail()));
+    this.editors = this.editors.filter(e => gone.indexOf(e) < 0 || e === 'owner@example.com' || e === effectiveUser());
+    return this;
+  }
+  canDomainEdit() { return this.domainEdit; }
+  setDomainEdit(b) { this.domainEdit = b; return this; }
   setDescription(d) { this.description = d; return this; }
   setWarningOnly(w) { this.warningOnly = w; return this; }
   setUnprotectedRanges(r) { this.open = r; return this; }
@@ -130,7 +146,8 @@ class Folder {
   createFile(n, t) { fs.writeFileSync(path.join(this.p, n), t); return new File(path.join(this.p, n)); }
 }
 const DriveApp = {
-  Access: { ANYONE: 'ANYONE', ANYONE_WITH_LINK: 'ANYONE_WITH_LINK', DOMAIN: 'DOMAIN', PRIVATE: 'PRIVATE' },
+  Access: { ANYONE: 'ANYONE', ANYONE_WITH_LINK: 'ANYONE_WITH_LINK', DOMAIN: 'DOMAIN', DOMAIN_WITH_LINK: 'DOMAIN_WITH_LINK',
+            PRIVATE: 'PRIVATE' },
   getFolderById: id => new Folder(id),
   getFileById: () => ({ getSharingAccess: () => plan.sharing || 'PRIVATE' }),
 };
@@ -150,12 +167,14 @@ function parseCsv(text) {
   if (f !== '' || row.length) { row.push(f); rows.push(row); }
   return rows;
 }
+function effectiveUser() { return plan.effectiveUser || 'installer@example.com'; }
 const props = new Map(Object.entries(Object.assign({ RADAR_FOLDER_ID: plan.home }, plan.properties || {})));
 const triggers = [];
 const context = {
   SpreadsheetApp, DriveApp, MimeType: { CSV: 'text/csv' },
   Utilities: { parseCsv, formatDate: (d, tz, fmt) => (fmt.indexOf('HH') >= 0 ? plan.today + ' 06:30' : plan.today) },
-  Session: { getScriptTimeZone: () => 'UTC', getActiveUser: () => ({ getEmail: () => plan.activeUser || '' }) },
+  Session: { getScriptTimeZone: () => 'UTC', getActiveUser: () => ({ getEmail: () => plan.activeUser || '' }),
+             getEffectiveUser: () => user(effectiveUser()) },
   PropertiesService: { getScriptProperties: () => ({ getProperty: k => (props.has(k) ? props.get(k) : null), setProperty: (k, v) => props.set(k, v) }) },
   LockService: { getDocumentLock: () => ({ waitLock() {}, releaseLock() {} }) },
   ScriptApp: {
@@ -211,7 +230,8 @@ const tabs = {}, formulas = {}, protections = {}, validations = {};
 for (const s of ss.sheets) {
   tabs[s.name] = s.displayGrid();
   formulas[s.name] = s.formulas();
-  protections[s.name] = s.protections.map(p => ({ type: p.type, description: p.description, warningOnly: p.warningOnly, range: p.range || null, open: p.open.length }));
+  protections[s.name] = s.protections.map(p => ({ type: p.type, description: p.description, warningOnly: p.warningOnly, range: p.range || null, open: p.open.length,
+                                                  editors: p.editors.slice().sort(), domainEdit: p.domainEdit }));
   validations[s.name] = s.validations;
 }
 process.stdout.write(JSON.stringify({ results, tabs, formulas, protections, validations, properties: Object.fromEntries(props), ...log }));

@@ -39,11 +39,16 @@ def read_many(folder, prefix):
     return rows
 
 
+MIN_REASON = 3     # a reason must say something: "x" or "." is refused
+
+
 def merge_lead_overrides(rows):
-    """Latest override per lead wins. Rows without a reason, name or date are ignored and reported."""
+    """Latest override per lead wins. Rows without a reason (at least 3 characters), name or date are ignored and
+    reported."""
     good, rejected = {}, []
     for r in sorted(rows, key=lambda r: r.get('date', '')):
-        if not (r.get('lead_id') and r.get('lane') and r.get('reason', '').strip() and r.get('who') and r.get('date')):
+        if not (r.get('lead_id') and r.get('lane') and len(r.get('reason', '').strip()) >= MIN_REASON and r.get('who')
+                and r.get('date')):
             rejected.append(r)
             continue
         good[r['lead_id']] = r
@@ -51,27 +56,40 @@ def merge_lead_overrides(rows):
 
 
 def merge_fix_confirmations(rows):
-    """Per fix: the latest action of each person. Returns {fix_id: dict(status, confirmed_by, rejected_by, ...)}."""
-    latest = {}
+    """Per fix: the latest click of each person. One click on a fix with several names writes one row per name with
+    the same time stamp, so every row of that click counts. Returns {fix_id: dict(status, confirmed_by, rejected_by,
+    reasons, alias_names, customer_id)}. Status: open, confirmed, confirmed twice, rejected, or disputed when one
+    person confirmed and another rejected (nobody's word is used until they agree)."""
+    clicks = {}
     for r in sorted(rows, key=lambda r: r.get('date', '')):
         if not (r.get('fix_id') and r.get('action') in ('confirm', 'reject') and r.get('who')):
             continue
-        if r['action'] == 'reject' and not r.get('reason', '').strip():
+        if r['action'] == 'reject' and len(r.get('reason', '').strip()) < MIN_REASON:
             continue
-        latest[(r['fix_id'], r['who'])] = r
+        key = (r['fix_id'], r['who'])
+        last = clicks.get(key)
+        if last and last[0].get('date') == r.get('date') and last[0]['action'] == r['action']:
+            last.append(r)
+        else:
+            clicks[key] = [r]
     out = {}
-    for (fix_id, who), r in latest.items():
-        o = out.setdefault(fix_id, dict(confirmed_by=[], rejected_by=[], reasons=[], alias_name='', customer_id=''))
+    for (fix_id, who), click in clicks.items():
+        r = click[0]
+        o = out.setdefault(fix_id, dict(confirmed_by=[], rejected_by=[], reasons=[], alias_names=[], customer_id=''))
         if r['action'] == 'confirm':
             o['confirmed_by'].append(who)
-            o['alias_name'] = r.get('alias_name', '') or o['alias_name']
+            for c in click:
+                if c.get('alias_name') and c['alias_name'] not in o['alias_names']:
+                    o['alias_names'].append(c['alias_name'])
             o['customer_id'] = r.get('customer_id', '') or o['customer_id']
         else:
             o['rejected_by'].append(who)
         if r.get('reason'):
             o['reasons'].append(f'{who}: {r["reason"]}')
     for o in out.values():
-        o['status'] = ('rejected' if o['rejected_by'] and not o['confirmed_by']
+        o['alias_name'] = '; '.join(o['alias_names'])
+        o['status'] = ('disputed' if o['rejected_by'] and o['confirmed_by']
+                       else 'rejected' if o['rejected_by']
                        else 'confirmed twice' if len(o['confirmed_by']) >= 2
                        else 'confirmed' if o['confirmed_by'] else 'open')
     return out

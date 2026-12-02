@@ -170,8 +170,10 @@ class WeekOverrides(unittest.TestCase):
 
     def test_new_marks_window(self):
         log = [mark('A', 'agree', self.MON), mark('B', 'disagree', self.TUE, 'x'), mark('C', 'agree', self.WED)]
-        got = [m['invoice_id'] for m in shadow.new_marks(log, self.TUE, self.TUE)]
-        self.assertEqual(got, ['B'])
+        got = [m['invoice_id'] for m in shadow.new_marks(log, self.TUE, self.WED)]
+        self.assertEqual(got, ['B'])        # from the previous run's date up to, not including, today's
+        nxt = [m['invoice_id'] for m in shadow.new_marks(log, self.WED, self.WED + dt.timedelta(days=1))]
+        self.assertEqual(nxt, ['C'])        # so no mark is reported twice
 
 
 class DailyUpdate(unittest.TestCase):
@@ -181,7 +183,7 @@ class DailyUpdate(unittest.TestCase):
         log = [mark('A', 'disagree', D(2026, 11, 3), 'paid by cheque on Friday', to='LIKELY PAID'),
                mark('B', 'agree', D(2026, 11, 3), rule='K2', lane='check')]
         week = shadow.week_overrides(snaps, log, LANES, D(2026, 11, 2), D(2026, 11, 3))
-        marks = shadow.new_marks(log, D(2026, 11, 2), D(2026, 11, 3))
+        marks = shadow.new_marks(log, D(2026, 11, 3), D(2026, 11, 4))
         du = reports.daily_update(wl, week, [dict(invoice_id='X', problem='a disagreement needs a reason')],
                                   ['Collections override for X not applied: ...', 'Exports late'], (), marks, LANES)
         self.assertIn('A (Cust A): rule S1 put it in STANDARD; she moved it to LIKELY PAID', du['wrong'][0])

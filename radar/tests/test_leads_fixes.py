@@ -81,6 +81,58 @@ class Routing(unittest.TestCase):
         self.assertEqual(leads.route(c, '500+')[0], c['large_account_execs'])
         self.assertEqual(leads.route(c, '')[0], 'SDR to check size')
         self.assertEqual(leads.route(c, '150-250')[0], 'SDR to check size')     # straddles 200
+        self.assertEqual(leads.route(c, '1-9')[0], 'SDR to check fit')          # under the ICP's 10-staff floor
+        self.assertEqual(leads.route(c, '10-19')[0], c['small_account_execs'])
+
+
+class FixConfirmations(unittest.TestCase):
+    def test_every_name_of_one_click_counts(self):
+        from radar.lib.outputs import merge_fix_confirmations
+        click = [dict(fix_id='name_lead:C1', action='confirm', alias_name=n, customer_id='C1', who='a', date='d1')
+                 for n in ('Hume Co', 'Hume Consulting Group')]
+        s = merge_fix_confirmations(click)['name_lead:C1']
+        self.assertEqual((s['status'], s['alias_names']), ('confirmed', ['Hume Co', 'Hume Consulting Group']))
+
+    def test_confirmed_and_rejected_is_disputed(self):
+        from radar.lib.outputs import merge_fix_confirmations
+        rows = [dict(fix_id='f', action='confirm', alias_name='X', customer_id='C1', who='a', date='d1'),
+                dict(fix_id='f', action='reject', reason='Wrong customer', who='b', date='d2'),
+                dict(fix_id='g', action='reject', reason='x', who='b', date='d2')]
+        got = merge_fix_confirmations(rows)
+        self.assertEqual(got['f']['status'], 'disputed')
+        self.assertNotIn('g', got)                     # a one-character reason is not a rejection
+
+
+class AliasSafety(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from radar.tests.test_collections import Fake
+        cls.data = Fake(20).done()
+        cls.data.payments = []
+
+    def test_a_name_that_starts_other_names_is_refused(self):
+        ident = identity.Identity(self.data)
+        self.assertIsNone(ident.alias_problem('Firm 1', 'C001'))
+        self.assertIn('start with it', ident.alias_problem('Firm 1', 'C002'))
+        self.assertIn('is the name of', ident.alias_problem('Firm 3 Advisory', 'C002'))
+
+    def test_refused_and_colliding_aliases_are_not_used(self):
+        ident = identity.Identity(self.data, [
+            dict(name='Firm 1', customer_id='C002', confirmations=2, fix_type='payer_name'),
+            dict(name='Blue Ledger', customer_id='C004', confirmations=1, fix_type='name_lead'),
+            dict(name='Blue Ledger', customer_id='C005', confirmations=1, fix_type='name_lead'),
+            dict(name='Green Desk', customer_id='C006', confirmations=2, fix_type='name_lead'),
+        ])
+        self.assertEqual(sorted(a['name'] for a in ident.refused_aliases), ['Blue Ledger', 'Blue Ledger', 'Firm 1'])
+        self.assertEqual(ident.resolve_name('Green Desk'), ('C006', 'confirmed alias'))
+        self.assertEqual(ident.resolve_payer('Green Desk'), (None, None))   # receipts: payer-name fixes only
+
+    def test_trivial_spelling_is_not_a_name_fix(self):
+        ident = identity.Identity(self.data)
+        self.data.leads = [dict(email='a@firm7.example', company='FIRM 7 ADVISORY LLC'),
+                           dict(email='b@firm8.example', company='Eight Partners')]
+        got = {f['customer_id'] for f in datafix.name_mismatches(self.data, ident) if f['fix_type'] == 'name_lead'}
+        self.assertEqual(got, {'C008'})
 
 
 class LeadOverridesThisWeek(unittest.TestCase):
@@ -217,5 +269,7 @@ class LeadOverrideSurvivesTheRun(unittest.TestCase):
             got = next(r for r in rows(os.path.join(home, 'out', 'leads.csv')) if r['lead_id'] == junk['lead_id'])
             self.assertEqual((got['lane'], got['original_lane'], got['rule']), ('Real prospect', 'Junk', junk['rule']))
             self.assertEqual(got['override_by'], 'Jules Tan')
+            self.assertNotEqual(got['routed_to'], 'Set aside')           # routed as a prospect now
+            self.assertNotEqual(got['fit_score'], '')
         lw = json.load(open(os.path.join(home, 'out', 'run.json')))['week_lead_overrides']
         self.assertEqual(lw['total']['overridden'], 1)

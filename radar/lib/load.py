@@ -205,6 +205,34 @@ class Data:
         self.tickets = read_sanitised_tickets(tickets_path)
         # Which escalation-phrase list marked the tickets (the part after "/" in sanitiser_version).
         self.ticket_phrase_ids = {t['sanitiser_version'].partition('/')[2] for t in self.tickets}
+        self.ticket_versions = {t['sanitiser_version'].partition('/')[0] for t in self.tickets}
         self.as_of = as_of_from_ar(self.ar)
         self.customer_by_id = {c['customer_id']: c for c in self.customers}
         self.invoice_by_id = {i['invoice_id']: i for i in self.invoices}
+
+    def freshness(self):
+        """How far behind the AR date each daily export's newest record is. The AR date comes from the AR export
+        alone, so a stale tickets or payments file would otherwise go unnoticed: a new dispute would be missed and a
+        customer who has paid would be chased. Returns [{source, newest, days_behind}]."""
+        def newest(rows, col):
+            vals = [r[col][:10] for r in rows if (r.get(col) or '').strip()]
+            return dt.date.fromisoformat(max(vals)) if vals else None
+        out = []
+        for source, rows, col in (('payments', self.payments, 'received_date'), ('tickets', self.tickets, 'created_at'),
+                                  ('leads', self.leads, 'created_at')):
+            d = newest(rows, col)
+            out.append(dict(source=source, newest=d.isoformat() if d else '',
+                            days_behind=(self.as_of - d).days if d else None))
+        months = [u['month'] for u in self.usage if u.get('month')]
+        if months:
+            y, m = map(int, max(months).split('-'))
+            last_day = (dt.date(y + (m == 12), m % 12 + 1, 1) - dt.timedelta(days=1))
+            out.append(dict(source='product usage', newest=max(months),
+                            days_behind=max(0, (self.as_of - last_day).days)))
+        return out
+
+
+# A daily export whose newest record is this many days older than the AR date gets a warning; past STOP_DAYS the run
+# stops (weekends and bank holidays make a few days normal for payments).
+STALE_WARN_DAYS = {'payments': 3, 'tickets': 3, 'leads': 3, 'product usage': 31}
+STALE_STOP_DAYS = {'payments': 7, 'tickets': 7, 'leads': 14, 'product usage': 62}

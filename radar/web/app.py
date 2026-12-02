@@ -19,8 +19,9 @@ import sys
 
 from flask import Flask, Response, abort, flash, redirect, render_template, request, session, url_for
 
+from radar.lib.datafix import ALIAS_FIX_TYPES
 from radar.lib.load import SNIPPET_MAX, snippet_length
-from radar.lib.outputs import merge_fix_confirmations, merge_lead_overrides, read_csv_if, read_many
+from radar.lib.outputs import MIN_REASON, merge_fix_confirmations, merge_lead_overrides, read_csv_if, read_many
 from radar.web import profile as prof
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -33,7 +34,6 @@ FIX_LABELS = {'stale_contact': 'Stale billing contact', 'payer_name': 'New payer
               'name_ar': 'Name differs: AR aging', 'name_ticket': 'Name differs: tickets',
               'consistency': 'Failed consistency check', 'unknown_sender': 'Unknown ticket senders'}
 PENDING_FIX = 'unknown_sender:pending'   # placeholder row until the Head of Support approves the sender list
-ALIAS_FIX_TYPES = {'payer_name', 'name_lead', 'name_ar', 'name_ticket'}
 
 
 class Store:
@@ -297,7 +297,11 @@ def create_app(home, runner=False, data_dir=None, dev=False, profile_path=None, 
                 exact.append(r['customer_id'])
             elif ql in r['key']:
                 partial.append(r['customer_id'])
-        ids = list(dict.fromkeys(exact or partial))
+        # Exact matches first, then every other customer whose name or alias contains the search, active first.
+        # Straight to a customer only when nothing else matches: "Hume" must not hide the other Humes.
+        rest = sorted(dict.fromkeys(i for i in partial if i not in exact),
+                      key=lambda i: (facts.get(i, {}).get('status') != 'active', facts.get(i, {}).get('name', '')))
+        ids = list(dict.fromkeys(exact)) + rest
         if len(ids) == 1:
             return redirect(url_for('customer', cid=ids[0]))
         return render_template('search.html', q=q, results=[facts[i] for i in ids if i in facts][:50])
@@ -337,6 +341,7 @@ def create_app(home, runner=False, data_dir=None, dev=False, profile_path=None, 
                                total_n=len(rows), total_amt=sum(float(r['amount']) for r in rows),
                                overrides=store.csv('collections_overrides.csv'),
                                rejected=run.get('collections_overrides_rejected', []),
+                               receipts=store.csv('receipts.csv'),
                                drafts={d['invoice_id']: d for d in store.csv('batch_drafts.csv')},
                                approvals={a['invoice_id']: a for a in (run.get('batch_approvals') or {}).get('rows', [])})
 
@@ -383,8 +388,8 @@ def create_app(home, runner=False, data_dir=None, dev=False, profile_path=None, 
         if lead_id not in known:
             abort(404)
         lane, reason = request.form.get('lane', ''), request.form.get('reason', '').strip()
-        if lane not in LEAD_LANES or not reason:
-            flash(f'Override for {lead_id} not saved: choose a lane and give a reason.', 'error')
+        if lane not in LEAD_LANES or len(reason) < MIN_REASON:
+            flash(f'Override for {lead_id} not saved: choose a lane and give a reason (a few words).', 'error')
             return redirect(url_for('leads_view', lane=request.args.get('lane', '')) + f'#{lead_id}', 303)
         who, role, when = stamp()
         append_row('lead_overrides', dict(lead_id=lead_id, lane=lane, reason=reason, who=who, role=role, date=when))
@@ -429,8 +434,8 @@ def create_app(home, runner=False, data_dir=None, dev=False, profile_path=None, 
         if not fix or fix['fix_id'] == PENDING_FIX:
             abort(404)
         action, reason = request.form.get('action', ''), request.form.get('reason', '').strip()
-        if action not in ('confirm', 'reject') or (action == 'reject' and not reason):
-            flash('Not saved: a rejection needs a reason.', 'error')
+        if action not in ('confirm', 'reject') or (action == 'reject' and len(reason) < MIN_REASON):
+            flash('Not saved: a rejection needs a reason (a few words).', 'error')
             return redirect(request.referrer or url_for('fixes_view'), 303)
         who, role, when = stamp()
         alias = fix['evidence'] if fix['fix_type'] in ALIAS_FIX_TYPES and action == 'confirm' else ''

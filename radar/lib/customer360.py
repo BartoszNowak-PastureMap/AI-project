@@ -2,11 +2,15 @@
 from . import renewals as rn
 
 
-def build_facts(data, cfg):
+def build_facts(data, cfg, likely_paid=()):
+    """likely_paid: invoices a receipt probably pays (rule P1). They are left out of the overdue risk point: the
+    money is in the bank, waiting to be applied."""
     usage = rn.usage_by_customer(data)
     nps = rn.latest_nps(data)
     overdue = rn.overdue_by_customer(data)
     open_t = rn.open_tickets_by_customer(data)
+    esc = rn.escalations_by_customer(data, cfg)
+    likely_paid = set(likely_paid)
     months = cfg.num('trend_months')
     facts = {}
     for c in data.customers:
@@ -16,9 +20,18 @@ def build_facts(data, cfg):
         s = rn.seat_use(latest) if latest else None
         trend = [(u['month'], rn.seat_use(u)) for u in hist[-months:]]
         od = overdue.get(cid, [])
+        od_risk = [a for a in od if a['invoice_id'] not in likely_paid]
         nps_row = nps.get(cid)
+        nps_ok = rn.nps_counts(cfg, nps_row, data.as_of)
         tickets = open_t.get(cid, [])
-        pts, why = rn.risk(cfg, s, len(tickets), od, nps_row) if c['status'] == 'active' else (0, [])
+        pts, why = (rn.risk(cfg, s, len(tickets), od_risk, nps_row if nps_ok else None, esc.get(cid, ()))
+                    if c['status'] == 'active' else (0, []))
+        if c['status'] == 'active' and len(od_risk) < len(od):
+            why.append(f'{len(od) - len(od_risk)} overdue invoice(s) probably paid by a receipt waiting to be '
+                       'applied: not counted')
+        if c['status'] == 'active' and nps_row and not nps_ok:
+            why.append(f'NPS {nps_row["score"]} from {nps_row["responded_on"]} is older than '
+                       f'{cfg.num("nps_max_age_days")} days: not counted')
         facts[cid] = dict(
             customer_id=cid, name=c['name'], website=c['website'], industry=c['industry'], country=c['country'],
             employees=c['employees'], plan=c['plan'], status=c['status'], arr=c['current_arr'],
@@ -32,6 +45,7 @@ def build_facts(data, cfg):
             expansion='yes' if (latest and c['status'] == 'active' and s is not None
                                 and int(latest['active_users']) >= int(latest['seats_licensed'])) else '',
             open_tickets=len(tickets),
+            escalation_tickets=len(esc.get(cid, ())),
             overdue_invoices=len(od),
             overdue_amount=round(sum(float(a['amount']) for a in od), 2),
             failed_cards=sum(1 for a in od if a['status'] == 'payment_failed'),

@@ -15,7 +15,7 @@
 </div>
 <div class="toolbar">
   <nav class="seg" aria-label="Status">
-    {% for s in ['', 'open', 'confirmed', 'confirmed twice', 'rejected'] %}<a href="{{ url_for('fixes_view', type=ftype, status=s) }}" {% if status == s %}aria-current="true"{% endif %}>{{ (s or 'any status')|capitalize }}</a>{% endfor %}
+    {% for s in ['', 'open', 'confirmed', 'confirmed twice', 'disputed', 'rejected'] %}<a href="{{ url_for('fixes_view', type=ftype, status=s) }}" {% if status == s %}aria-current="true"{% endif %}>{{ (s or 'any status')|capitalize }}</a>{% endfor %}
   </nav>
   <span class="spacer"></span>
   <div class="filter-input">{{ ui.icon('search', 's') }}<label class="sr-only" for="fx-filter">Filter rows</label><input id="fx-filter" type="search" data-filter="fx" placeholder="Filter rows"></div>
@@ -27,9 +27,9 @@
   <td><span class="pill wrap">{{ fix_labels.get(r.fix_type, r.fix_type) }}</span></td>
   <td>{% if r.customer_id %}<div class="primary"><a href="{{ url_for('customer', cid=r.customer_id) }}">{{ r.customer_name }}</a></div><span class="sub mono">{{ r.customer_id }}</span>{% else %}<span class="subtle">–</span>{% endif %}</td>
   <td>{{ r.problem }}</td>
-  <td>{{ r.suggestion }}</td>
+  <td>{{ r.suggestion }}{% if r.alias_note %}<div class="callout warn" style="margin-top:6px">{{ ui.icon('alert', 's') }}<span>{{ r.alias_note }}</span></div>{% endif %}</td>
   <td><span class="pill {{ 'ok' if s.startswith('confirmed') else 'bad' if s == 'rejected' else 'warn' }}">{{ s }}</span>
-    {% if r.confirmed_by %}<span class="sub">by {{ r.confirmed_by }}</span>{% endif %}{% if r.notes %}<span class="sub">{{ r.notes }}</span>{% endif %}</td>
+    {% if r.confirmed_by %}<span class="sub">by {{ r.confirmed_by }}</span>{% endif %}{% if s == 'disputed' %}<span class="sub">Confirmed and rejected: nothing is used until they agree.</span>{% endif %}{% if r.notes %}<span class="sub">{{ r.notes }}</span>{% endif %}</td>
   <td>{% if r.fix_id != 'unknown_sender:pending' %}
     <div class="row-actions">
       <form method="post" action="{{ url_for('fix_decide') }}">

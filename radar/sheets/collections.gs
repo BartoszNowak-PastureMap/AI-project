@@ -4,8 +4,9 @@
  * The Sheet is fed from the same morning run as the web app. She works here and never needs Python or the app.
  *   - "Import today's run" loads out/worklist_<today>.csv from the shared Account Radar folder in Drive.
  *   - Her agree/disagree marks are appended to the Overrides tab (the audit log) as she makes them.
- *   - At 06:30 (and from the menu) Overrides, Check log, Time log, Config, Top-50 and the Monday baseline are
- *     exported as CSV to from_sheet/, where the next morning run reads them.
+ *   - Her Done ticks are appended to the Done log tab, so the next run knows what was already sent.
+ *   - At 06:30 (and from the menu) Overrides, Done log, Check log, Time log, Config, Top-50 and the Monday baseline
+ *     are exported as CSV to from_sheet/, where the next morning run reads them.
  *
  * Read-only towards every company system: this script touches only this spreadsheet and the Account Radar folder.
  * Tested in Node by radar/tests/test_sheet.py with fake Sheets and Drive services. Functions ending in an underscore
@@ -14,7 +15,8 @@
 
 var TAB = {
   readme: 'README', worklist: 'Worklist', overrides: 'Overrides', check: 'Check log', time: 'Time log',
-  config: 'Config', top50: 'Top-50', monday: 'Monday', summary: 'Daily summary', batch: 'Batch approvals'
+  config: 'Config', top50: 'Top-50', monday: 'Monday', summary: 'Daily summary', batch: 'Batch approvals',
+  done: 'Done log'
 };
 
 // Engine columns on the Worklist tab, in order: [field in worklist_<date>.csv, header she sees]. Protected.
@@ -24,13 +26,19 @@ var ENGINE_COLS = [
   ['card_countdown', 'Card write-off in (days)'], ['card_action', 'Card step'], ['contact', 'Contact'],
   ['contact_note', 'Contact note'], ['account_manager', 'Account manager'], ['am_note', 'Tell the AM'],
   ['other_overdue', 'Also overdue'], ['override_note', 'Your earlier mark'], ['facts_changed', 'Facts changed'],
-  ['rule_lane', 'Rule said'], ['lane_key', 'lane key']
+  ['rule_lane', 'Rule said'], ['lane_key', 'lane key'], ['notes', 'Also check'], ['done_note', 'Done before'],
+  ['step', 'step key']
 ];
+// Engine columns the Sheet uses but she does not need to read.
+var HIDDEN_FIELDS = ['lane_key', 'step'];
 var NUMBER_FIELDS = { amount: true, days_past_due: true, card_countdown: true };
 // Her columns, to the right of the engine columns. Open for her to edit.
 var HER_COLS = ['Agree / disagree', 'Correct lane', 'Reason', 'Done', 'Logged'];
 
 var OVERRIDE_FIELDS = ['invoice_id', 'verdict', 'lane', 'reason', 'who', 'date', 'original_lane', 'original_rule'];
+// One row per Done tick or untick: the next run reads the latest per invoice, so a sent reminder is not sent twice.
+var DONE_FIELDS = ['invoice_id', 'done', 'step', 'action', 'rule', 'lane', 'who', 'date'];
+var MIN_REASON = 3;   // a reason must say something: "x" or "." is refused
 var CHECK_FIELDS = ['invoice_id', 'rule', 'minutes', 'outcome', 'note'];
 var TIME_FIELDS = ['date', 'type', 'minutes', 'invoice_id', 'top50', 'disputed', 'card'];
 var CONFIG_FIELDS = ['key', 'value', 'description'];
@@ -57,7 +65,8 @@ var MONDAY_TEST_COLS = ['Invoice', 'Lane', 'Rule', 'Why it is in this lane', 'Ag
 var EXPORTS = [
   [TAB.overrides, 'overrides.csv', OVERRIDE_FIELDS], [TAB.check, 'check_log.csv', CHECK_FIELDS],
   [TAB.time, 'time_log.csv', TIME_FIELDS], [TAB.config, 'config.csv', CONFIG_FIELDS],
-  [TAB.top50, 'top50.csv', TOP50_FIELDS], [TAB.batch, 'batch_approvals.csv', BATCH_FIELDS]
+  [TAB.top50, 'top50.csv', TOP50_FIELDS], [TAB.batch, 'batch_approvals.csv', BATCH_FIELDS],
+  [TAB.done, 'done_log.csv', DONE_FIELDS]
 ];
 
 // ------------------------------------------------------------------ pure helpers (no Google services)
@@ -113,12 +122,32 @@ function decideMark(mark, laneNames) {
   if (lane && laneNames.indexOf(lane) < 0) return { action: 'wait', message: 'Correct lane "' + lane + '" is not a lane.' };
   if (verdict === 'agree' && lane) return { action: 'wait', message: 'Agree keeps the rule\'s lane: clear Correct lane, or choose disagree.' };
   if (verdict === 'disagree' && !reason) return { action: 'wait', message: 'Needs a reason. Not logged yet.' };
+  if (verdict === 'disagree' && reason.length < MIN_REASON) {
+    return { action: 'wait', message: 'Needs a reason of a few words. Not logged yet.' };
+  }
   if (!mark.who) return { action: 'wait', message: 'Your Google account could not be read. Not logged; ask the Radar team.' };
   return {
     action: 'log', message: 'Logged ' + mark.date + ' by ' + mark.who,
     row: { invoice_id: mark.invoice_id, verdict: verdict, lane: verdict === 'disagree' ? lane : '', reason: reason,
            who: mark.who, date: mark.date, original_lane: mark.original_lane || '', original_rule: mark.original_rule || '' }
   };
+}
+
+/** The Done log line for a tick or untick of the Done box. */
+function doneRow(w, ticked, who, date) {
+  return { invoice_id: w.invoice_id, done: ticked ? 'TRUE' : 'FALSE', step: w.step || '', action: w.action || '',
+           rule: w.rule || '', lane: w.lane || '', who: who, date: date };
+}
+
+/** Sharing that is wider than named people: refused, because the Sheet holds customer names and amounts. */
+function sharingProblem(access, Access) {
+  if (access === Access.ANYONE || access === Access.ANYONE_WITH_LINK) {
+    return 'This Sheet is shared with anyone who has the link. Share it with named people in Finance and the Radar team only, then try again.';
+  }
+  if (access === Access.DOMAIN || access === Access.DOMAIN_WITH_LINK) {
+    return 'This Sheet is shared with everyone in the company. Share it with named people in Finance and the Radar team only, then try again.';
+  }
+  return '';
 }
 
 /** Flags for a Time log line, from the Worklist row of its invoice. */
@@ -196,6 +225,7 @@ function onSheetEdit(e) {
     if (name === TAB.worklist) {
       var her0 = ENGINE_COLS.length + 1;
       if (col1 >= her0 && col0 <= her0 + 2) markWorklistRow_(sheet, row, who);
+      if (col1 >= her0 + 3 && col0 <= her0 + 3) markDone_(sheet, row, who);
     } else if (name === TAB.monday) {
       if (row >= MONDAY.testFirst && row < MONDAY.testFirst + MONDAY.testRows && col1 >= 5 && col0 <= 7) markMondayRow_(sheet, row, who);
     } else if (name === TAB.time) {
@@ -222,10 +252,21 @@ function setUp() {
   if (!ov.getProtections(SpreadsheetApp.ProtectionType.SHEET).length) {
     protectExcept_(ov, [4], 'Overrides: append-only audit log. Only the reason can be corrected.');
   }
+  var dl = ensureTab_(ss, TAB.done); ensureHeader_(dl, DONE_FIELDS);
+  if (!dl.getProtections(SpreadsheetApp.ProtectionType.SHEET).length) {
+    lockDown_(dl.protect().setDescription('Done log: written when you tick Done on the Worklist.').setWarningOnly(false));
+  }
   var ck = ensureTab_(ss, TAB.check); ensureHeader_(ck, CHECK_FIELDS); validateList_(ck.getRange(2, 4, 1000, 1), CHECK_OUTCOMES);
   var tl = ensureTab_(ss, TAB.time); ensureHeader_(tl, TIME_FIELDS); validateList_(tl.getRange(2, 2, 2000, 1), TIME_TYPES);
-  ensureHeader_(ensureTab_(ss, TAB.config), CONFIG_FIELDS);
-  ensureHeader_(ensureTab_(ss, TAB.top50), TOP50_FIELDS);
+  var cf = ensureTab_(ss, TAB.config); ensureHeader_(cf, CONFIG_FIELDS);
+  if (!cf.getProtections(SpreadsheetApp.ProtectionType.SHEET).length) {
+    // She edits settings here, so a warning rather than a lock: every change is listed in the Daily summary.
+    cf.protect().setDescription('Config: the morning run uses these values. Changes are listed in the Daily summary.').setWarningOnly(true);
+  }
+  var t50 = ensureTab_(ss, TAB.top50); ensureHeader_(t50, TOP50_FIELDS);
+  if (!t50.getProtections(SpreadsheetApp.ProtectionType.SHEET).length) {
+    t50.protect().setDescription('Top-50: the VP Finance\'s list. Change it only with her confirmation (confirmed_by, confirmed_on).').setWarningOnly(true);
+  }
   setUpMonday_(ensureTab_(ss, TAB.monday));
   ensureTab_(ss, TAB.summary);
   var ba = ensureTab_(ss, TAB.batch); ensureHeader_(ba, BATCH_FIELDS);
@@ -279,27 +320,29 @@ function writeWorklist_(ws, rows, laneNames) {
   ws.getRange(1, 1, 1, header.length).setValues([header]);
   var nEng = ENGINE_COLS.length;
   if (rows.length) {
+    // Done stays ticked while the run says this step was done (from the Done log), so a sent reminder is not
+    // sent again after the next import; it clears by itself when the row moves to its next step.
     var grid = rows.map(function (r) {
       var eng = ENGINE_COLS.map(function (c) { return engineCell(c[0], r[c[0]]); });
       var marked = r.override_verdict ? 'Logged ' + r.override_date + ' by ' + r.override_by : '';
-      return eng.concat([safeCell(r.override_verdict), safeCell(r.override_lane), safeCell(r.override_reason), false, marked]);
+      return eng.concat([safeCell(r.override_verdict), safeCell(r.override_lane), safeCell(r.override_reason), !!r.done_on, marked]);
     });
     ENGINE_COLS.forEach(function (c, i) {
       if (!NUMBER_FIELDS[c[0]]) ws.getRange(2, i + 1, rows.length, 1).setNumberFormat('@');
     });
     ws.getRange(2, nEng + 2, rows.length, 2).setNumberFormat('@');
+    ws.getRange(2, nEng + 4, rows.length, 1).insertCheckboxes();   // before the values: it sets every box to unticked
     ws.getRange(2, 1, grid.length, header.length).setValues(grid);
     validateList_(ws.getRange(2, nEng + 1, rows.length, 1), VERDICTS);
     validateList_(ws.getRange(2, nEng + 2, rows.length, 1), laneNames);
-    ws.getRange(2, nEng + 4, rows.length, 1).insertCheckboxes();
   }
   ws.setFrozenRows(1);
   ws.setFrozenColumns(2);
-  ws.hideColumns(engineIndex('lane_key') + 1);
+  HIDDEN_FIELDS.forEach(function (f) { ws.hideColumns(engineIndex(f) + 1); });
   ws.getProtections(SpreadsheetApp.ProtectionType.RANGE).forEach(function (p) { p.remove(); });
   ws.getRange(1, 1, rows.length + 1, nEng).setBackground('#f3f4f6');
-  ws.getRange(1, 1, rows.length + 1, nEng).protect()
-    .setDescription('Worklist: engine columns. Change a lane with Agree / disagree, not here.').setWarningOnly(false);
+  lockDown_(ws.getRange(1, 1, rows.length + 1, nEng).protect()
+    .setDescription('Worklist: engine columns. Change a lane with Agree / disagree, not here.').setWarningOnly(false));
 }
 
 function writeSummary_(sh, run, rows, devOld) {
@@ -315,6 +358,15 @@ function writeSummary_(sh, run, rows, devOld) {
   var rej = run.collections_overrides_rejected || [];
   lines.push(['Overrides not applied', rej.length ? rej.length + ': fix them in the Overrides tab' : 'none']);
   rej.forEach(function (o) { lines.push([o.invoice_id, (o.who || '?') + ', ' + (o.date || '?') + ': ' + o.problem]); });
+  if (run.collections_overrides_archived) {
+    lines.push(['Earlier marks kept, not applied', run.collections_overrides_archived + ': the invoice is no longer overdue (paid, credited or not due)']);
+  }
+  var wo = run.card_writeoffs || [];
+  lines.push(['', ''], ['Card write-offs in 70 days', wo.length ? wo.length + ': each needs a decision before the automatic write-off' : 'none']);
+  wo.forEach(function (w) {
+    lines.push([w.invoice_id, w.customer + ', $' + Math.round(Number(w.amount)).toLocaleString('en-US') + ', ' + w.days_left +
+                ' days left' + (w.over_limit ? ' (over $2,000: above the VP Finance\'s limit)' : '')]);
+  });
   lines.push(['', ''], ['Config changes since the last run', (run.config_changes || []).length ? '' : 'none']);
   (run.config_changes || []).forEach(function (c) { lines.push(['', c]); });
   lines.push(['', ''], ['Warnings from the run', (run.warnings || []).length ? '' : 'none']);
@@ -350,6 +402,20 @@ function markWorklistRow_(sheet, row, who) {
   if (d.action === 'wait') SpreadsheetApp.getActive().toast(w.invoice_id + ': ' + d.message, 'Account Radar', 6);
 }
 
+/** She ticked or unticked Done: one line in the Done log with the step it was done for. */
+function markDone_(sheet, row, who) {
+  var nEng = ENGINE_COLS.length;
+  var v = sheet.getRange(row, 1, 1, nEng + HER_COLS.length).getDisplayValues()[0];
+  var w = {}; ENGINE_COLS.forEach(function (c, i) { w[c[0]] = v[i]; });
+  if (!w.invoice_id) return;
+  if (!who) {
+    SpreadsheetApp.getActive().toast(w.invoice_id + ': your Google account could not be read. Done not logged; ask the Radar team.', 'Account Radar', 6);
+    return;
+  }
+  var ticked = String(v[nEng + 3]).toUpperCase() === 'TRUE';
+  appendRow_(TAB.done, DONE_FIELDS, doneRow(w, ticked, who, todayIso_()));
+}
+
 function markMondayRow_(sheet, row, who) {
   var v = sheet.getRange(row, 1, 1, MONDAY_TEST_COLS.length).getDisplayValues()[0];
   var iid = String(v[0]).trim();
@@ -363,14 +429,18 @@ function markMondayRow_(sheet, row, who) {
 }
 
 function appendOverride_(row) {
+  appendRow_(TAB.overrides, OVERRIDE_FIELDS, row);
+}
+
+function appendRow_(tab, fields, row) {
   var lock = LockService.getDocumentLock();
   lock.waitLock(10000);
   try {
-    var sh = ensureTab_(SpreadsheetApp.getActive(), TAB.overrides);
-    ensureHeader_(sh, OVERRIDE_FIELDS);
+    var sh = ensureTab_(SpreadsheetApp.getActive(), tab);
+    ensureHeader_(sh, fields);
     var r = sh.getLastRow() + 1;
-    sh.getRange(r, 1, 1, OVERRIDE_FIELDS.length).setNumberFormat('@');
-    sh.getRange(r, 1, 1, OVERRIDE_FIELDS.length).setValues([OVERRIDE_FIELDS.map(function (f) { return safeCell(row[f]); })]);
+    sh.getRange(r, 1, 1, fields.length).setNumberFormat('@');
+    sh.getRange(r, 1, 1, fields.length).setValues([fields.map(function (f) { return safeCell(row[f]); })]);
   } finally {
     lock.releaseLock();
   }
@@ -424,7 +494,7 @@ function saveBaseline() {
   }
   if (sh.getRange(totalRow + 1, 2).getDisplayValue()) { ui.alert('Already saved', 'The baseline is locked once saved.', ui.ButtonSet.OK); return false; }
   sh.getRange(totalRow + 1, 2).setNumberFormat('@').setValue(userEmail_(null) + ' ' + todayIso_());
-  sh.getRange(MONDAY.baselineHeader, 1, n + 3, 2).protect().setDescription('Monday baseline: locked once saved.').setWarningOnly(false);
+  lockDown_(sh.getRange(MONDAY.baselineHeader, 1, n + 3, 2).protect().setDescription('Monday baseline: locked once saved.').setWarningOnly(false));
   return true;
 }
 
@@ -542,12 +612,22 @@ function writeText_(folder, name, text) {
   else folder.createFile(name, text, MimeType.CSV);
 }
 
-/** The Sheet holds customer names and amounts: Finance and the Radar team only, never public. */
+/** The Sheet holds customer names and amounts: named people in Finance and the Radar team only. */
 function refuseIfPublic_() {
-  var access = DriveApp.getFileById(SpreadsheetApp.getActive().getId()).getSharingAccess();
-  if (access === DriveApp.Access.ANYONE || access === DriveApp.Access.ANYONE_WITH_LINK) {
-    throw new Error('This Sheet is shared with anyone who has the link. Share it with named people in Finance and the Radar team only, then try again.');
-  }
+  var problem = sharingProblem(DriveApp.getFileById(SpreadsheetApp.getActive().getId()).getSharingAccess(), DriveApp.Access);
+  if (problem) throw new Error(problem);
+}
+
+/**
+ * A new protection lets every editor of the Sheet edit, until editors are removed. Keep only the account that runs
+ * the script (the installer, whose edit trigger writes the logs), as Google's own example does.
+ */
+function lockDown_(p) {
+  var me = Session.getEffectiveUser();
+  p.addEditor(me);
+  p.removeEditors(p.getEditors().filter(function (u) { return u.getEmail() !== me.getEmail(); }));
+  if (p.canDomainEdit()) p.setDomainEdit(false);
+  return p;
 }
 
 function ensureTab_(ss, name) {
@@ -567,7 +647,7 @@ function validateList_(range, values) {
 
 /** Protect a whole tab except the given 1-based columns. */
 function protectExcept_(sh, openCols, description) {
-  var p = sh.protect().setDescription(description).setWarningOnly(false);
+  var p = lockDown_(sh.protect().setDescription(description).setWarningOnly(false));
   p.setUnprotectedRanges(openCols.map(function (c) { return sh.getRange(2, c, 5000, 1); }));
 }
 
@@ -600,6 +680,8 @@ function writeReadme_(sh) {
     ['Worklist tab: the grey columns come from the rules and are protected. Your columns are on the right:'],
     ['  Agree / disagree: mark only the rows you touch. A disagreement needs a reason, and Correct lane if the lane is wrong.'],
     ['  Each mark is logged in the Overrides tab with your Google account and the date. Tomorrow\'s run applies it beside what the rule said.'],
+    ['  Done: tick it when you have done the Next action. It is logged in the Done log; tomorrow the box stays ticked while the step is the same, and "Done before" says when.'],
+    ['  Also check: facts the other rules found on this invoice (a top-50 rank, an open ticket, an escalation on a closed ticket, a receipt of the same amount). Read it before you contact anyone.'],
     ['Check log: one line per Check case: invoice, minutes, outcome. The rule fills itself in.'],
     ['Time log: one line per touch: type and minutes, plus the invoice if there is one. Date and flags fill themselves in.'],
     ['Config: lane names, reminder and card days, the escalation phrases. Values are checked by the run; refused values are listed in Daily summary.'],
@@ -607,7 +689,7 @@ function writeReadme_(sh) {
     ['Monday: your baseline guess (locked once saved) and the five-invoice test.'],
     ['Batch approvals: only from stage 1, after the COO decides. Account Radar > Approve Standard lane stamps your name and the time on every Standard row. It sends nothing.'],
     ['At 06:30 these tabs are exported to the Account Radar folder for the next morning run. Export to Radar now does the same at any time.'],
-    ['Sharing: Finance and the Radar team only. Never "publish to web" or "anyone with the link".'],
+    ['Sharing: named people in Finance and the Radar team only. Never "publish to web", "anyone with the link" or the whole company.'],
     ['Morning runbook (about 15 minutes): see radar/RUNBOOK.md. If an input is late, the runner messages the COO.']
   ];
   sh.clear();
