@@ -1,0 +1,9 @@
+ticket_id,status,matched_phrases,proposed_verdict,note,reviewed_by,reviewed_on
+T880019,solved,chargeback,escalation,Customer has opened chargebacks on two payments.,,
+T880311,solved,attorney,not an escalation,How-to question from a law firm about its own supervising attorney. Law-firm customers use these words in normal work.,,
+T880410,solved,cancel the account,escalation,Customer is leaving: cancel the account and do not renew.,,
+T880432,solved,cancellation,not an escalation,Module cancellation that was still billed; cites INV-25539 so the citation rule already catches it.,,
+T880648,solved,cancellation,not an escalation,Module cancellation that was still billed; cites INV-25718 so the citation rule already catches it.,,
+T880701,solved,regulator,escalation,Client data visible to another client; customer may report to the data protection regulator.,,
+T880771,solved,solicitor,escalation,Duplicate card collections; the customer's solicitor is involved.,,
+T880142,solved,,missed escalation,"""Intends to send something formal about the overcharging"": a real escalation that no agreed phrase catches. Known miss (section 10 risk).",,

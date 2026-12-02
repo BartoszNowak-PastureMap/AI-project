@@ -9,8 +9,9 @@ It is **read-only**: it writes nothing to HubSpot, Stripe, QuickBooks or Zendesk
 | Path | What it is |
 |---|---|
 | `radar/run_daily.py` | The morning run. Reads the exports and writes every view to an `out/` folder. Standard library only. |
-| `radar/worklist.py` | The collections worklist (lanes, rules, evidence). `run_daily.py` calls it. |
-| `radar/sanitise_tickets.py` | Support's tool. It turns the Zendesk export into 160-character redacted snippets. |
+| `radar/worklist.py` | The collections worklist on its own, for the command line. The rules are in `radar/lib/collections_rules.py`. |
+| `radar/sanitise_tickets.py` | Support's tool. It turns the Zendesk export into 160-character redacted snippets, plus markers for cited invoices and escalation phrases. Run it with `--config <Config tab export>` to use the AR Specialist's phrase list, or with `--selftest`. |
+| `radar/config/` | `defaults.csv` (lane names, reminder and card days, thresholds, escalation phrases; the Sheet's Config tab overrides them) and message templates. |
 | `radar/lib/` | The engine: loading, identity resolution, renewals, leads, data fixes, Customer 360, matcher, reports. |
 | `radar/web/` | The Account Radar web app (Flask). It runs on your own computer only. |
 | `radar/launchers/` | Double-click launchers for Mac (`.command`) and Windows (`.bat`). |
@@ -96,7 +97,7 @@ Use an account manager's name exactly as it appears in HubSpot, for example `Nad
 |---|---|---|
 | Home | `/` | Search for `HUME`: the payer-name alias resolves to Hume Consulting. |
 | Customer 360 | `/customer/C1264` | Westbrook: health badge with reasons, seat-use sparkline, the Hold invoice and the ticket that cites it. |
-| Collections | `/collections` | 54 overdue invoices in 9 lanes, with rule, evidence and write-off countdowns. Filter by account manager. Read-only: collections overrides are entered in the Google Sheet. |
+| Collections | `/collections` | 54 overdue invoices in their lanes, with rule, evidence, write-off countdowns and who to tell first. Filter by account manager. Read-only: collections overrides are entered in the Google Sheet and show here beside what the rule said. |
 | Renewals | `/renewals` | 123 renewals in the next 120 days, ranked by risk. Use the "Expansion" filter to see the 19 accounts using every seat. |
 | Leads | `/leads` | The last 30 days of leads in three lanes. Override a lane with a reason; it applies from the next run. |
 | Data fixes | `/fixes` | Stale billing contacts, name mismatches and consistency checks. Confirm or reject each one, or download the list as CSV. |

@@ -1,44 +1,78 @@
 """Config: defaults from radar/config/defaults.csv, overridden by the Sheet's Config tab (from_sheet/config.csv).
-A missing or invalid value falls back to the default and is reported, never guessed."""
+
+The AR Specialist edits lane names, reminder days, card days, the top-50 buffer, the override threshold and the
+escalation phrases in the Sheet. A missing or invalid value falls back to the default and the Daily summary says so.
+Structural rules (rule order, the evidence each lane needs) stay in code and change only through the Radar team.
+"""
 import csv
 import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULTS = os.path.join(HERE, '..', 'config', 'defaults.csv')
 
+# Day settings that must be whole numbers in strictly increasing order.
+ORDERED_DAYS = [
+    ('reminder_first_day', 'reminder_second_day', 'reminder_vp_day'),
+    ('card_day_first_note', 'card_day_second_note', 'card_day_call', 'card_day_review', 'card_day_writeoff'),
+]
+FRACTIONS = {'seat_use_low', 'override_rewrite_threshold'}
+
 
 def _read(path):
     with open(path, newline='', encoding='utf-8') as f:
-        return {r['key']: r['value'] for r in csv.DictReader(f) if r.get('key')}
+        return {r['key'].strip(): (r.get('value') or '').strip() for r in csv.DictReader(f) if r.get('key')}
+
+
+def _is_number(v):
+    try:
+        float(v)
+        return True
+    except (TypeError, ValueError):
+        return False
 
 
 class Config(dict):
     def __init__(self, sheet_path=None):
         defaults = _read(DEFAULTS)
         super().__init__(defaults)
-        self.notes = []
-        if sheet_path and os.path.exists(sheet_path):
-            for k, v in _read(sheet_path).items():
-                if k not in defaults:
-                    continue  # collections keys belong to the worklist; ignored here
-                if self._valid(defaults[k], v):
-                    if v != defaults[k]:
-                        self.notes.append(f'Config: {k} = {v} (default {defaults[k]})')
-                    self[k] = v
-                else:
-                    self.notes.append(f'Config: {k} = "{v}" is not valid; default {defaults[k]} used')
+        self.defaults = defaults
+        self.notes = []          # for the Daily summary: values in use that differ from the defaults, or were refused
+        if not (sheet_path and os.path.exists(sheet_path)):
+            return
+        for k, v in _read(sheet_path).items():
+            if k not in defaults:
+                self.notes.append(f'Config: "{k}" is not a setting Radar knows; ignored')
+                continue
+            problem = self._problem(k, defaults[k], v)
+            if problem:
+                self.notes.append(f'Config: {k} = "{v}" {problem}; default {defaults[k]} used')
+            else:
+                self[k] = v
+        for group in ORDERED_DAYS:
+            vals = [int(float(self[k])) for k in group]
+            if any(b <= a for a, b in zip(vals, vals[1:])):
+                self.notes.append(f'Config: {", ".join(group)} must increase ({vals}); defaults used for all of them')
+                for k in group:
+                    self[k] = defaults[k]
+        for k in defaults:
+            if self[k] != defaults[k]:
+                self.notes.append(f'Config: {k} = {self[k]} (default {defaults[k]})')
 
     @staticmethod
-    def _valid(default, value):
-        try:
-            float(default)
-        except ValueError:
-            return bool(value.strip())
-        try:
-            float(value)
-            return True
-        except ValueError:
-            return False
+    def _problem(key, default, value):
+        if not value:
+            return 'is empty'
+        if _is_number(default):
+            if not _is_number(value):
+                return 'is not a number'
+            f = float(value)
+            if key in FRACTIONS and not 0 < f < 1:
+                return 'must be between 0 and 1'
+            if key not in FRACTIONS and (f < 0 or not f.is_integer()):
+                return 'must be a whole number of 0 or more'
+        if key == 'escalation_phrases' and value.count('{') != value.count('}'):
+            return 'has unbalanced braces'
+        return None
 
     def num(self, k):
         v = float(self[k])

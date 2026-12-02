@@ -14,3 +14,23 @@ lead_size_split,200,Leads at or above this staff size route to the large-account
 small_account_execs,Nick Ferraro or Leila Haddad,Executives for companies under the size split
 large_account_execs,Owen Castellano or Grace Mbeki,Executives for companies at or above the size split
 sdr_name,Jules Tan,The SDR who owns prospects and lead overrides
+lane_name_paid,LIKELY PAID,Collections lane name: a receipt probably pays this invoice
+lane_name_hold,HOLD,Collections lane name: written dispute or escalation on an open ticket
+lane_name_top50,TOP-50 (person writes),Collections lane name: named top-50 or the buffer to rank 75
+lane_name_card,CARD FAILED,Collections lane name: failed card payment
+lane_name_flag,FLAG,Collections lane name: another open ticket shown beside the draft
+lane_name_check,CHECK,Collections lane name: confirm before chasing
+lane_name_vp,VP REVIEW,Collections lane name: 45-day stage goes to the VP Finance
+lane_name_standard,STANDARD,Collections lane name: the 7 or 21-day reminder
+lane_name_wait,WAIT,Collections lane name: before the first reminder
+reminder_first_day,7,Days past due for the first reminder
+reminder_second_day,21,Days past due for the second reminder and a planned call
+reminder_vp_day,45,Days past due when the stage goes to the VP Finance
+card_day_first_note,8,Failed card: day of the first update-your-card note (before this the billing engine retries)
+card_day_second_note,30,Failed card: day of the second note
+card_day_call,60,Failed card: day of the call for Growth accounts (another note otherwise)
+card_day_review,120,Failed card: day of the review queue where a person decides the write-off
+card_day_writeoff,150,Failed card: day of the automatic write-off (Radar cannot stop it)
+top50_buffer_rank,75,Accounts ranked up to this by ARR are treated like the named top-50
+override_rewrite_threshold,0.15,A rule overridden more often than this share of reviewed rows is rewritten
+escalation_phrases,legal action; lawyer; lawyers; attorney; attorneys; solicitor; solicitors; regulator; regulators; regulatory; chargeback; chargebacks; dispute the charge; {cancel|cancels|cancelling|canceling|cancelled|canceled} {our|my|the|this|} {subscription|account|contract|plan}; cancellation,Escalation phrases the sanitiser marks (Support runs it with this list); {a|b} is a choice and an empty choice makes a word optional

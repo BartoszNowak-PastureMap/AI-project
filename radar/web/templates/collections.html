@@ -2,11 +2,13 @@
 {% block title %}Collections{% endblock %}
 {% block body %}
 <h1>Collections worklist</h1>
-<p class="lead">{{ total_n }} overdue invoices, {{ total_amt|money }}. Every invoice sits in exactly one lane, with the rule that put it there and the evidence. This page is read-only: the AR Specialist records agree/disagree and overrides in the Collections Google Sheet, and they show here after the next run.</p>
+<p class="lead">{{ total_n }} overdue invoices, {{ total_amt|money }}. Every invoice sits in exactly one lane, with the rule that put it there and the evidence. This page is read-only: the AR Specialist records agree/disagree and overrides in the Collections Google Sheet. They show here after the next run, beside what the rule said.</p>
+
+{% if rejected %}<div class="flash error"><b>Overrides not applied</b> (fix them in the Sheet's Overrides tab):<ul>{% for o in rejected %}<li>{{ o.invoice_id }}{% if o.who %} ({{ o.who }}{% if o.date %}, {{ o.date }}{% endif %}){% endif %}: {{ o.problem }}</li>{% endfor %}</ul></div>{% endif %}
 
 <div class="filters">
   <a class="chip {{ 'on' if not lane }}" href="{{ url_for('collections_view', am=am) }}">All lanes</a>
-  {% for l, v in totals.items() %}<a class="chip {{ 'on' if lane == l }}" href="{{ url_for('collections_view', lane=l, am=am) }}">{{ l }} · {{ v[0] }} · {{ v[1]|money }}</a>{% endfor %}
+  {% for key, v in totals.items() %}<a class="chip {{ 'on' if lane == key }}" href="{{ url_for('collections_view', lane=key, am=am) }}">{{ v.name }} · {{ v.n }} · {{ v.amount|money }}</a>{% endfor %}
 </div>
 <div class="filters">
   <form method="get"><input type="hidden" name="lane" value="{{ lane }}">
@@ -17,15 +19,19 @@
 
 <div class="tablewrap"><table class="sortable" id="wl"><thead><tr>
 <th>Lane / rule</th><th>Invoice / customer</th><th class="num">Amount</th><th class="num">Days</th><th>Why it landed here</th><th>Action and contact</th><th>Account manager</th></tr></thead><tbody>
-{% for r in rows %}{% set o = ovr_by_inv.get(r.invoice_id) %}
+{% for r in rows %}
 <tr id="{{ r.invoice_id }}">
-  <td data-sort="{{ loop.index }}"><span class="lane {{ lane_class.get(r.lane,'') }}">{{ r.lane }}</span><br><small class="muted">rule {{ r.rule }}</small></td>
+  <td data-sort="{{ loop.index }}"><span class="lane {{ lane_class.get(r.lane_key,'') }}">{{ r.lane }}</span><br><small class="muted">rule {{ r.rule }}{% if r.lane_key != r.rule_lane_key %} · rule said {{ r.rule_lane }}{% endif %}</small></td>
   <td>{{ r.invoice_id }}<br><a href="{{ url_for('customer', cid=r.customer_id) }}">{{ r.customer }}</a><br><small class="muted">{{ r.plan }}{% if r.other_overdue %} · also overdue: {{ r.other_overdue }}{% endif %}</small></td>
   <td class="num">{{ r.amount|money }}</td>
-  <td class="num">{{ r.days_past_due }}{% if r.countdown_days != '' %}<br><span class="countdown" title="Automatic write-off at day 150">write-off in {{ r.countdown_days }}d</span>{% endif %}</td>
-  <td class="small">{{ r.why }}{% if o %}<div class="override">Sheet override ({{ o.who }}, {{ o.date }}): {{ o.verdict or 'disagree' }}{% if o.lane %} → {{ o.lane }}{% endif %}. {{ o.reason }}</div>{% endif %}</td>
-  <td class="small">{{ r.action }}{% if r.contact %}<br><span class="muted">{{ r.contact }}</span>{% endif %}{% if r.contact_note %}<br><span class="tag warn">{{ r.contact_note }}</span>{% endif %}</td>
-  <td class="small">{{ r.account_manager }}{% if r.lane in contact_lanes %}<br><span class="tag">Finance will contact: tell {{ r.account_manager.split(' ')[0] }} first</span>{% endif %}</td>
+  <td class="num">{{ r.days_past_due }}{% if r.card_countdown != '' %}<br><span class="countdown" title="Automatic write-off; Radar cannot stop it">write-off in {{ r.card_countdown }}d</span>{% endif %}</td>
+  <td class="small">{{ r.why }}
+    {% if r.override_note %}<div class="override">{{ r.override_note }}</div>{% endif %}
+    {% if r.facts_changed %}<div class="override" style="border-color:var(--red)"><b>{{ r.facts_changed }}</b></div>{% endif %}</td>
+  <td class="small">{{ r.action }}
+    {% if r.card_action and r.lane_key != 'card' %}<br><span class="tag warn">Card: {{ r.card_action }}</span>{% endif %}
+    {% if r.contact %}<br><span class="muted">{{ r.contact }}</span>{% endif %}{% if r.contact_note %}<br><span class="tag warn">{{ r.contact_note }}</span>{% endif %}</td>
+  <td class="small">{{ r.account_manager }}{% if r.am_note %}<br><span class="tag">{{ r.am_note }}</span>{% endif %}</td>
 </tr>{% endfor %}
 </tbody></table></div>
 

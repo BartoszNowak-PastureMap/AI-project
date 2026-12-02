@@ -36,8 +36,9 @@ SCHEMA = {
 
 # The sanitiser's output columns. Anything else is refused (ground rule 3: full ticket text never leaves Support).
 SANITISED_TICKET_COLUMNS = ['ticket_id', 'created_at', 'customer_id', 'customer_name', 'category', 'priority', 'status',
-                            'resolved_at', 'subject', 'body']
+                            'resolved_at', 'subject', 'body', 'sanitiser_version']
 SNIPPET_MAX = 160
+MIN_SANITISER_MAJOR = 2   # version 2 marks citations in every spelling and escalation phrases, not single words
 
 
 class LoadError(Exception):
@@ -83,6 +84,15 @@ def read_sanitised_tickets(path):
             raise LoadError(f'{path} is not sanitiser output (columns {header[:6]}...). '
                             'Full ticket text never leaves Support: ask Support for the sanitised export.')
         rows = list(reader)
+    versions = {r['sanitiser_version'] for r in rows}
+    for v in versions:
+        try:
+            major = int(v.split('/')[0].split('.')[0])
+        except ValueError:
+            major = 0
+        if major < MIN_SANITISER_MAJOR:
+            raise LoadError(f'{path} was made by sanitiser version "{v}". Radar needs version '
+                            f'{MIN_SANITISER_MAJOR} or later: ask Support to re-run radar/sanitise_tickets.py.')
     long_rows = [r['ticket_id'] for r in rows if snippet_length(r['body']) > SNIPPET_MAX]
     if long_rows:
         raise LoadError(f'{path}: {len(long_rows)} ticket bodies are longer than {SNIPPET_MAX} characters '
@@ -125,6 +135,8 @@ class Data:
         self.nps = read_csv(p('support/nps_responses.csv'), SCHEMA['support/nps_responses.csv'])
         self.usage = read_csv(p('product/usage_monthly.csv'), SCHEMA['product/usage_monthly.csv'])
         self.tickets = read_sanitised_tickets(tickets_path)
+        # Which escalation-phrase list marked the tickets (the part after "/" in sanitiser_version).
+        self.ticket_phrase_ids = {t['sanitiser_version'].partition('/')[2] for t in self.tickets}
         self.as_of = as_of_from_ar(self.ar)
         self.customer_by_id = {c['customer_id']: c for c in self.customers}
         self.invoice_by_id = {i['invoice_id']: i for i in self.invoices}

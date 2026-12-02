@@ -19,9 +19,9 @@
 </div>
 
 <h2>3. Overrides by rule and lane</h2>
-<p class="small muted">Disagree rate = disagreements ÷ rows she reviewed. Under the lighter protocol she marks only the rows she touches, so review coverage is shown alongside. A rule above 15% is rewritten.</p>
+<p class="small muted">Disagree rate = disagreements ÷ rows she reviewed. Under the lighter protocol she marks only the rows she touches, so review coverage is shown alongside. A rule above {{ ((run.config.override_rewrite_threshold|float) * 100)|round|int if run.config else 15 }}% is rewritten.</p>
 <div class="tablewrap"><table class="sortable"><thead><tr><th>Lane</th><th>Rule</th><th class="num">Shown</th><th class="num">Reviewed</th><th class="num">Coverage</th><th class="num">Disagreed</th><th class="num">Rate</th><th></th></tr></thead><tbody>
-{% for r in run.override_summary or [] %}<tr><td><span class="lane {{ lane_class.get(r.lane,'') }}">{{ r.lane }}</span></td><td>{{ r.rule }}</td><td class="num">{{ r.shown }}</td><td class="num">{{ r.reviewed }}</td><td class="num">{{ r.coverage|pct }}</td><td class="num">{{ r.disagreed }}</td><td class="num">{{ r.rate|pct if r.rate is not none else '–' }}</td><td>{% if r.rewrite %}<span class="tag bad">rewrite</span>{% endif %}</td></tr>{% endfor %}
+{% for r in run.override_summary or [] %}<tr><td><span class="lane {{ lane_class.get(r.lane_key,'') }}">{{ r.lane }}</span></td><td>{{ r.rule }}</td><td class="num">{{ r.shown }}</td><td class="num">{{ r.reviewed }}</td><td class="num">{{ r.coverage|pct }}</td><td class="num">{{ r.disagreed }}</td><td class="num">{{ r.rate|pct if r.rate is not none else '–' }}</td><td>{% if r.rewrite %}<span class="tag bad">rewrite</span>{% endif %}</td></tr>{% endfor %}
 </tbody></table></div>
 
 <h2>4. How the Check cases closed</h2>
@@ -67,7 +67,13 @@
 </div>
 </div>
 
-<h2>7. Open items that depend on people</h2>
+<h2>7. Message templates</h2>
+<p class="small muted">Only an approved template can render, and nothing is sent in stage 0. The 45-day FINAL NOTICE never renders.</p>
+<table><thead><tr><th>Template</th><th>Status</th><th>Can render</th><th>Note</th></tr></thead><tbody>
+{% for t in run.templates or [] %}<tr><td>{{ t.name }}</td><td>{{ t.status }}</td><td>{% if t.renders %}<span class="ok-yes">yes</span>{% else %}<span class="ok-no">no</span> <small class="muted">{{ t.why }}</small>{% endif %}</td><td class="small">{{ t.note }}</td></tr>{% endfor %}
+</tbody></table>
+
+<h2>8. Open items that depend on people</h2>
 <ul>
   <li>Top-50 list confirmed by the VP Finance: {% if run.top50 and run.top50.confirmed %}<span class="ok-yes">yes</span> ({{ run.top50.confirmed_by }}, {{ run.top50.confirmed_on }}){% else %}<span class="ok-no">not yet</span>{% endif %}</li>
   <li>Monthly invoice count from QuickBooks (VP Finance): time model stays “assumed volume” until it arrives.</li>

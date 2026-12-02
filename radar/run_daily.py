@@ -21,14 +21,14 @@ import collections
 import csv
 import datetime as dt
 import os
-import subprocess
+import json
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
 
-from radar.lib import customer360, datafix, leads, matcher, renewals, reports  # noqa: E402
+from radar.lib import collections_rules, customer360, datafix, leads, matcher, renewals, reports, templates  # noqa: E402
 from radar.lib.config import Config  # noqa: E402
 from radar.lib.identity import Identity  # noqa: E402
 from radar.lib.load import Data, LoadError  # noqa: E402
@@ -55,24 +55,32 @@ def sheet_file(p, name, fallback=None):
     return fallback if fallback and os.path.exists(fallback) else None
 
 
-def sanitise_for_dev(raw_path, out_path):
-    """Development only: plays Support's part by running Support's own sanitiser on the raw export."""
+def sanitiser():
     sys.path.insert(0, HERE)
-    import sanitise_tickets as s
+    import sanitise_tickets
+    return sanitise_tickets
+
+
+def sanitise_for_dev(raw_path, out_path, phrases):
+    """Development only: plays Support's part by running Support's own sanitiser on the raw export,
+    with the escalation phrases from the config (as Support would, from the Sheet's Config tab)."""
+    s = sanitiser()
+    esc, version = s.compile_phrases(phrases), f'{s.VERSION}/{s.phrases_id(phrases)}'
     with open(raw_path, newline='', encoding='utf-8') as f:
-        rows = [s.sanitise_row(t) for t in csv.DictReader(f)]
-    write_csv(out_path, rows)
+        rows = [s.sanitise_row(t, esc, version) for t in csv.DictReader(f)]
+    write_csv(out_path, rows, s.COLUMNS)
     return len(rows)
 
 
-def run_worklist(data_dir, tickets, top50, overrides, out_dir):
-    env = dict(os.environ, TICKETS_CSV=os.path.abspath(tickets), RADAR_OUT=out_dir, RADAR_TOP50=top50,
-               RADAR_OVERRIDES=overrides or os.path.join(out_dir, 'no_overrides.csv'))
-    r = subprocess.run([sys.executable, os.path.join(HERE, 'worklist.py'), data_dir], env=env,
-                       capture_output=True, text=True)
-    if r.returncode != 0:
-        raise LoadError('Collections worklist failed: ' + (r.stderr or r.stdout).strip()[-500:])
-    return read_csv_if(os.path.join(out_dir, 'worklist.csv'))
+def config_changes(prev_run_path, cfg):
+    """Config values that changed since the previous run, for the daily update."""
+    try:
+        with open(prev_run_path, encoding='utf-8') as f:
+            prev = json.load(f).get('config', {})
+    except (OSError, ValueError):
+        return []
+    return [f'Config changed since the last run: {k} {prev[k]} -> {cfg[k]}'
+            for k in cfg if k in prev and prev[k] != cfg[k]]
 
 
 def top50_status(path):
@@ -83,34 +91,17 @@ def top50_status(path):
                 confirmed_on=rows[0].get('confirmed_on', '') if confirmed else '')
 
 
-def enrich_worklist(rows, data):
-    """Adds customer id, account manager and the customer's other overdue invoices (read-only additions)."""
-    ar = {a['invoice_id']: a for a in data.ar}
-    by_cust = collections.defaultdict(list)
-    for r in rows:
-        by_cust[ar[r['invoice_id']]['customer_id']].append(r['invoice_id'])
-    for r in rows:
-        a = ar[r['invoice_id']]
-        c = data.customer_by_id.get(a['customer_id'], {})
-        r['customer_id'] = a['customer_id']
-        r['account_manager'] = c.get('account_manager', '')
-        r['status'] = a['status']
-        r['other_overdue'] = ' '.join(i for i in by_cust[a['customer_id']] if i != r['invoice_id'])
-        r['countdown_days'] = 150 - int(a['days_past_due']) if a['status'] == 'payment_failed' else ''
-    return rows
-
-
 def acceptance(data, wl, facts, radar_rows, lead_bt, matcher_bt, fixes, identity):
     """Section 7 of the implementation plan: expected (pitch) against what this run computes."""
     def k(x):
         return f'${x / 1000:,.0f}k'
     lanes = collections.defaultdict(lambda: [0, 0.0])
     for r in wl:
-        lanes[r['lane']][0] += 1
-        lanes[r['lane']][1] += float(r['amount'])
+        lanes[r['rule_lane']][0] += 1          # the rules' lanes, before any override
+        lanes[r['rule_lane']][1] += float(r['amount'])
     lanes_ok = all(lanes[l][0] == n and round(lanes[l][1] / 1000) == d for l, (n, d) in PITCH_LANES.items())
     unapplied = sum(float(p['amount']) for p in data.payments if not p['invoice_id'])
-    likely = [r for r in wl if r['lane'] == 'LIKELY PAID']
+    likely = [r for r in wl if r['rule_lane_key'] == 'paid']
     disputes = [r for r in wl if r['rule'] in ('H1', 'K2')]
     cards = [r for r in wl if r['status'] == 'payment_failed']
     cards70 = [r for r in cards if 150 - int(r['days_past_due']) <= 70]
@@ -118,20 +109,25 @@ def acceptance(data, wl, facts, radar_rows, lead_bt, matcher_bt, fixes, identity
     expansion = [f for f in facts.values() if f['expansion']]
     stale = [f for f in fixes if f['fix_type'] == 'stale_contact']
     stale_all = [p for p in data.contacts if p['status'] != 'active' and 'billing' in p['role'].lower()]
+    # Disputes the pitch's fixed window (tickets from 1 Sep 2026) did not see; WP1.6 uses the invoice's issue date.
+    early = [r['invoice_id'] for r in disputes if r['rule'] == 'K2' and r['why'].split('(')[1][:10] < '2026-09-01']
+    window_note = (f'{", ".join(early)}: a solved ticket from before 1 Sep 2026 disputes it. The pitch counted tickets '
+                   'from 1 Sep only; WP1.6 counts tickets from the invoice\'s issue date. Reported, not tuned.'
+                   if early else '')
     s = matcher_bt['shares']
     pct = lambda key: f'{100 * s.get(key, 0):.1f}%'
     tot = sum(float(r['amount']) for r in wl)
     return [
         dict(figure='Overdue invoices', expected='54, $633k, lanes as in the pitch table',
              got=f'{len(wl)}, {k(tot)}, lanes {"match" if lanes_ok else "differ"}',
-             ok=len(wl) == 54 and round(tot / 1000) == 633 and lanes_ok),
+             ok=len(wl) == 54 and round(tot / 1000) == 633 and lanes_ok, note=window_note),
         dict(figure='Unapplied receipts', expected='$87k unapplied; 5 overdue invoices ($78k) Likely paid',
              got=f'{k(unapplied)} unapplied; {len(likely)} ({k(sum(float(r["amount"]) for r in likely))}) Likely paid',
              ok=round(unapplied / 1000) == 87 and len(likely) == 5),
         dict(figure='Written disputes', expected='13 invoices ($306k): 3 Hold, 10 Check',
              got=f'{len(disputes)} ({k(sum(float(r["amount"]) for r in disputes))}): '
                  f'{sum(r["rule"] == "H1" for r in disputes)} Hold, {sum(r["rule"] == "K2" for r in disputes)} Check',
-             ok=len(disputes) == 13),
+             ok=len(disputes) == 13, note=window_note),
         dict(figure='Failed cards', expected='16 ($16k); 5 reach write-off within 70 days',
              got=f'{len(cards)} ({k(sum(float(r["amount"]) for r in cards))}); {len(cards70)} within 70 days',
              ok=len(cards) == 16 and len(cards70) == 5),
@@ -183,8 +179,9 @@ def main(argv=None):
     for d in p.values():
         os.makedirs(d, exist_ok=True)
     tickets = a.tickets or os.path.join(p['in'], 'tickets_sanitised.csv')
-    if a.dev and not os.path.exists(tickets):
-        n = sanitise_for_dev(os.path.join(DATA_ROOM, 'support', 'tickets.csv'), tickets)
+    cfg = Config(sheet_file(p, 'config.csv'))
+    if a.dev and not a.tickets:
+        n = sanitise_for_dev(os.path.join(DATA_ROOM, 'support', 'tickets.csv'), tickets, cfg['escalation_phrases'])
         print(f'[dev] Ran Support\'s sanitiser on the data-room tickets: {n} tickets -> {tickets}')
 
     try:
@@ -210,8 +207,12 @@ def main(argv=None):
             return 3
         warnings.append(msg + (' Development data.' if a.dev else ' Published anyway (--allow-stale).'))
 
-    cfg = Config(sheet_file(p, 'config.csv'))
     warnings += cfg.notes
+    config_changed = config_changes(os.path.join(p['out'], 'run.json'), cfg)
+    want_id = sanitiser().phrases_id(cfg['escalation_phrases'])
+    if data.ticket_phrase_ids != {want_id}:
+        warnings.append('The ticket file was marked with a different escalation-phrase list than the Config tab. '
+                        'Ask Support to re-run the sanitiser with today\'s Config tab.')
     top50 = sheet_file(p, 'top50.csv', os.path.join(HERE, 'top50.csv'))
     if not top50:
         print('RUN STOPPED: the top-50 list is missing. It belongs to the VP Finance; '
@@ -234,7 +235,9 @@ def main(argv=None):
     identity = Identity(data, confirmed_aliases)
 
     # Views.
-    wl = enrich_worklist(run_worklist(data_dir, tickets, top50, sheet_overrides_path, p['out']), data)
+    wl, coll_rejected = collections_rules.build(data, cfg, read_csv_if(top50), sheet_overrides, identity)
+    for r in coll_rejected:
+        warnings.append(f'Collections override for {r.get("invoice_id")} not applied: {r["problem"]}.')
     facts = customer360.build_facts(data, cfg)
     radar_rows, window_end = renewals.renewal_radar(data, cfg, facts)
     lead_rows, lead_bt, conv = leads.triage(data, cfg, identity, lead_ovr)
@@ -247,7 +250,7 @@ def main(argv=None):
         f['notes'] = ' | '.join(s['reasons']) if s else ''
     matcher_bt = matcher.backtest(data, identity)
     churn = renewals.churn_backtest(data, cfg)
-    over = reports.override_summary(wl, sheet_overrides)
+    over = reports.override_summary(wl, float(cfg['override_rewrite_threshold']))
     figures = acceptance(data, wl, facts, radar_rows, lead_bt, matcher_bt, fixes, identity)
 
     # Search index for the 360 search box: ids, names, standard names, learned aliases, domains.
@@ -264,8 +267,8 @@ def main(argv=None):
 
     out = p['out']
     stamp = data.as_of.isoformat()
-    write_csv(os.path.join(out, f'worklist_{stamp}.csv'), wl)
-    write_csv(os.path.join(out, 'worklist.csv'), wl)
+    write_csv(os.path.join(out, f'worklist_{stamp}.csv'), wl, collections_rules.FIELDS)
+    write_csv(os.path.join(out, 'worklist.csv'), wl, collections_rules.FIELDS)
     write_csv(os.path.join(out, 'customer_facts.csv'), list(facts.values()))
     write_csv(os.path.join(out, 'customer_invoices.csv'), customer360.customer_invoices(data))
     write_csv(os.path.join(out, 'customer_tickets.csv'), customer360.customer_tickets(data))
@@ -280,6 +283,8 @@ def main(argv=None):
     write_json(os.path.join(out, 'run.json'), dict(
         as_of=stamp, run_at=dt.datetime.now().isoformat(timespec='minutes'), runner=a.runner or 'unknown',
         dev=a.dev, data_dir=os.path.abspath(data_dir), warnings=warnings, top50=t50,
+        collections_overrides_rejected=coll_rejected, config_changes=config_changed,
+        lanes=[dict(key=k, name=cfg[f'lane_name_{k}']) for k in collections_rules.LANE_KEYS],
         renewal_window_end=window_end.isoformat(), config=dict(cfg),
         lead_backtest=lead_bt, lead_conversion=conv, lead_overrides_rejected=lead_rejected,
         matcher_backtest=matcher_bt, churn_backtest=dict(
@@ -287,8 +292,8 @@ def main(argv=None):
             red=sum(1 for c in churn if c['badge_seat_only'] == 'red'), rows=churn),
         override_summary=over, check_summary=reports.check_summary(check_log),
         time_summary=reports.time_summary(time_log, reports.invoices_per_month(data.invoices, data.as_of)),
-        daily_update=reports.daily_update(None, wl, over, lead_rejected, warnings),
-        acceptance=figures,
+        daily_update=reports.daily_update(wl, over, coll_rejected + lead_rejected, warnings, config_changed),
+        acceptance=figures, templates=templates.status_table(),
     ))
     print(f'Run as of {stamp} published to {out}')
     print(f'  collections {len(wl)} | renewals {len(radar_rows)} | leads {len(lead_rows)} | fixes {len(fixes)} '

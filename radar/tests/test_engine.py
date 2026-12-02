@@ -32,7 +32,8 @@ class SanitisedInputOnly(unittest.TestCase):
         with tempfile.NamedTemporaryFile('w', suffix='.csv', delete=False, newline='') as f:
             w = csv.DictWriter(f, fieldnames=SANITISED_TICKET_COLUMNS)
             w.writeheader()
-            w.writerow({**{c: '' for c in SANITISED_TICKET_COLUMNS}, 'ticket_id': 'T1', 'body': 'x' * 161})
+            w.writerow({**{c: '' for c in SANITISED_TICKET_COLUMNS}, 'ticket_id': 'T1', 'body': 'x' * 161,
+                        'sanitiser_version': '2.0/test'})
         with self.assertRaises(LoadError):
             read_sanitised_tickets(f.name)
 
@@ -41,7 +42,8 @@ class SanitisedInputOnly(unittest.TestCase):
             w = csv.DictWriter(f, fieldnames=SANITISED_TICKET_COLUMNS)
             w.writeheader()
             w.writerow({**{c: '' for c in SANITISED_TICKET_COLUMNS}, 'ticket_id': 'T1',
-                        'body': 'x' * 160 + ' [cites: INV-25730] [esc: chargeback]'})
+                        'body': 'x' * 160 + ' [cites: INV-25730] [esc: chargeback]',
+                        'sanitiser_version': '2.0/test'})
         self.assertEqual(len(read_sanitised_tickets(f.name)), 1)
 
     def test_worklist_refuses_without_sanitised_file(self):
@@ -59,14 +61,30 @@ class SanitisedInputOnly(unittest.TestCase):
         self.assertNotIn('requester_email', header)
 
 
+# Differences from the frozen file that this plan makes on purpose (WP1). Anything else is a regression.
+DELIBERATE = {
+    # WP1.6: solved disputes are counted from the invoice's issue date, not from a fixed 1 Sep 2026. Ticket T880432
+    # (19 Aug) disputes this invoice, so it moves from VP review to Check.
+    'INV-25539': {'lane', 'rule', 'why', 'action'},
+    # WP1.4: the >$2,000 write-off path is to be confirmed by the VP Finance.
+    'INV-25973': {'why', 'action'},
+}
+CARD_ACTION_CHANGED = 'WP1.4: card actions name the step for the plan (call for Growth, a note otherwise)'
+
+
 class GoldenWorklist(unittest.TestCase):
-    def test_matches_frozen_file(self):
+    def test_matches_frozen_file_apart_from_listed_changes(self):
         golden = {r['invoice_id']: r for r in rows(os.path.join(RADAR, 'tests', 'golden', 'worklist_2026-10-31.csv'))}
         now = {r['invoice_id']: r for r in rows(out('worklist.csv'))}
         self.assertEqual(set(golden), set(now))
         for iid, g in golden.items():
+            allowed = set(DELIBERATE.get(iid, ()))
+            if now[iid]['status'] == 'payment_failed':
+                allowed.add('action')       # CARD_ACTION_CHANGED
             for col in ('lane', 'rule', 'why', 'action'):
-                self.assertEqual(g[col], now[iid][col], f'{iid} {col}')
+                if col not in allowed:
+                    self.assertEqual(g[col], now[iid][col], f'{iid} {col}')
+        self.assertEqual(now['INV-25539']['rule'], 'K2')
 
 
 class ReadOnly(unittest.TestCase):
@@ -130,9 +148,15 @@ class Acceptance(unittest.TestCase):
         cls.fig = {f['figure']: f for f in json.load(open(out('run.json')))['acceptance']}
 
     def test_matching_figures(self):
-        for name in ('Overdue invoices', 'Unapplied receipts', 'Written disputes', 'Failed cards', 'At-risk renewals',
-                     'Expansion accounts', 'Stale billing contacts', 'Payer name variants'):
+        for name in ('Unapplied receipts', 'Failed cards', 'At-risk renewals', 'Expansion accounts',
+                     'Stale billing contacts', 'Payer name variants'):
             self.assertTrue(self.fig[name]['ok'], f'{name}: {self.fig[name]["got"]}')
+
+    def test_figures_moved_by_wp1_are_pinned(self):
+        # 54 invoices and $633k as in the pitch; INV-25539 moves from VP review to Check (WP1.6), reported.
+        self.assertEqual(self.fig['Overdue invoices']['got'], '54, $633k, lanes differ')
+        self.assertEqual(self.fig['Written disputes']['got'], '14 ($309k): 3 Hold, 11 Check')
+        self.assertIn('INV-25539', self.fig['Written disputes']['note'])
 
     def test_junk_leads_safe(self):
         bt = json.load(open(out('run.json')))['lead_backtest']

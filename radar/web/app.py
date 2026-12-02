@@ -26,10 +26,10 @@ from radar.web import profile as prof
 HERE = os.path.dirname(os.path.abspath(__file__))
 RADAR = os.path.dirname(HERE)
 
-LANE_ORDER = ['LIKELY PAID', 'HOLD', 'TOP-50 (person writes)', 'CARD FAILED', 'FLAG', 'CHECK', 'VP REVIEW',
-              'STANDARD', 'WAIT']
-LANE_CLASS = {'LIKELY PAID': 'paid', 'HOLD': 'hold', 'TOP-50 (person writes)': 'top', 'CARD FAILED': 'card',
-              'FLAG': 'flag', 'CHECK': 'check', 'VP REVIEW': 'vp', 'STANDARD': 'std', 'WAIT': 'wait'}
+# Collections lanes are keyed by a stable key; the display name comes from the run (she can rename lanes).
+LANE_ORDER = ['paid', 'hold', 'top50', 'card', 'flag', 'check', 'vp', 'standard', 'wait']
+LANE_CLASS = {'paid': 'paid', 'hold': 'hold', 'top50': 'top', 'card': 'card', 'flag': 'flag', 'check': 'check',
+              'vp': 'vp', 'standard': 'std', 'wait': 'wait'}
 LEAD_LANES = ['Real prospect', 'Existing customer', 'Junk']
 FIX_LABELS = {'stale_contact': 'Stale billing contact', 'payer_name': 'New payer name', 'name_lead': 'Name differs: leads',
               'name_ar': 'Name differs: AR aging', 'name_ticket': 'Name differs: tickets',
@@ -159,6 +159,17 @@ def create_app(home, runner=False, data_dir=None, dev=False, profile_path=None, 
             w.writerow(row)
         return path
 
+    def lane_totals(rows):
+        """{lane_key: dict(name, n, amount)} in lane order."""
+        names = {l['key']: l['name'] for l in (store.run() or {}).get('lanes', [])}
+        out = collections.OrderedDict((k, dict(name=names.get(k, k), n=0, amount=0.0)) for k in LANE_ORDER)
+        for r in rows:
+            t = out.setdefault(r['lane_key'], dict(name=r['lane'], n=0, amount=0.0))
+            t['name'] = r['lane']
+            t['n'] += 1
+            t['amount'] += float(r['amount'])
+        return out
+
     def facts_by_id():
         return {f['customer_id']: f for f in store.csv('customer_facts.csv')}
 
@@ -217,11 +228,7 @@ def create_app(home, runner=False, data_dir=None, dev=False, profile_path=None, 
             leads=[r for r in leads if name in r['routed_to']
                    or (role == 'SDR' and r['lane'] == 'Real prospect')],
         )
-        lanes = collections.OrderedDict((l, [0, 0.0]) for l in LANE_ORDER)
-        for r in wl:
-            lanes.setdefault(r['lane'], [0, 0.0])
-            lanes[r['lane']][0] += 1
-            lanes[r['lane']][1] += float(r['amount'])
+        lanes = lane_totals(wl)
         open_fixes = collections.Counter(f['fix_type'] for f in fixes if f['status'] == 'open'
                                          and f['fix_type'] != 'unknown_sender')
         return render_template('home.html', mine=mine, lanes=lanes, open_fixes=open_fixes, facts=facts,
@@ -276,19 +283,13 @@ def create_app(home, runner=False, data_dir=None, dev=False, profile_path=None, 
         am = request.args.get('am', '')
         lane = request.args.get('lane', '')
         ams = sorted({r['account_manager'] for r in rows if r.get('account_manager')})
-        shown = [r for r in rows if (not am or r['account_manager'] == am) and (not lane or r['lane'] == lane)]
-        totals = collections.OrderedDict()
-        for l in LANE_ORDER:
-            rs = [r for r in rows if r['lane'] == l]
-            if rs:
-                totals[l] = (len(rs), sum(float(r['amount']) for r in rs))
-        overrides = store.csv('collections_overrides.csv')
-        ovr_by_inv = {o['invoice_id']: o for o in overrides if o.get('invoice_id')}
+        shown = [r for r in rows if (not am or r['account_manager'] == am) and (not lane or r['lane_key'] == lane)]
+        totals = {k: v for k, v in lane_totals(rows).items() if v['n']}
+        run = store.run() or {}
         return render_template('collections.html', rows=shown, totals=totals, ams=ams, am=am, lane=lane,
                                total_n=len(rows), total_amt=sum(float(r['amount']) for r in rows),
-                               overrides=overrides, ovr_by_inv=ovr_by_inv,
-                               contact_lanes={'STANDARD', 'CARD FAILED', 'TOP-50 (person writes)', 'VP REVIEW',
-                                              'FLAG'})
+                               overrides=store.csv('collections_overrides.csv'),
+                               rejected=run.get('collections_overrides_rejected', []))
 
     # ---------------------------------------------------------------- renewals
     @app.route('/renewals')

@@ -7,29 +7,26 @@ OVERRIDE_REWRITE_AT = 0.15
 FIN1_HOURS_PER_WEEK = 16   # docs/processes.md, FIN-1
 
 
-def override_summary(worklist_rows, sheet_overrides):
-    """Disagree rate = disagreements / reviewed rows (the lighter protocol: she marks only rows she touches).
-    A row in the old overrides format (no verdict column) counts as a disagree."""
-    rule_of = {r['invoice_id']: (r.get('original_rule') or r['rule'], r.get('original_lane') or r['lane'])
-               for r in worklist_rows}
-    shown = collections.Counter(rule_of.values())
-    reviewed, disagreed = collections.Counter(), collections.Counter()
-    seen = {}
-    for o in sheet_overrides:
-        if o.get('invoice_id') in rule_of:
-            seen[o['invoice_id']] = o      # latest row per invoice
-    for iid, o in seen.items():
-        key = rule_of[iid]
-        reviewed[key] += 1
-        if (o.get('verdict') or 'disagree').strip().lower() == 'disagree':
-            disagreed[key] += 1
+def override_summary(worklist_rows, threshold=OVERRIDE_REWRITE_AT):
+    """Per rule and the lane the rule gave: rows shown, rows she reviewed (agree or disagree), disagreements.
+    Disagree rate = disagreements / reviewed rows (the lighter protocol: she marks only rows she touches).
+    An override is counted against the rule that fired when she made it (original_rule), if the Sheet recorded it."""
+    shown, reviewed, disagreed = collections.Counter(), collections.Counter(), collections.Counter()
+    lane_keys = {}
+    for r in worklist_rows:
+        key = (r.get('override_original_rule') or r['rule'], r['rule_lane'])
+        lane_keys[r['rule_lane']] = r.get('rule_lane_key', '')
+        shown[(r['rule'], r['rule_lane'])] += 1
+        if r.get('override_verdict'):
+            reviewed[key] += 1
+            disagreed[key] += r['override_verdict'] == 'disagree'
     rows = []
-    for (rule, lane), n in sorted(shown.items(), key=lambda kv: (kv[0][1], kv[0][0])):
-        rv, dg = reviewed[(rule, lane)], disagreed[(rule, lane)]
+    for (rule, lane) in sorted(set(shown) | set(reviewed), key=lambda k: (k[1], k[0])):
+        n, rv, dg = shown[(rule, lane)], reviewed[(rule, lane)], disagreed[(rule, lane)]
         rate = dg / rv if rv else None
-        rows.append(dict(rule=rule, lane=lane, shown=n, reviewed=rv, disagreed=dg,
-                         coverage=rv / n if n else 0, rate=rate,
-                         rewrite=rate is not None and rate > OVERRIDE_REWRITE_AT))
+        rows.append(dict(rule=rule, lane=lane, lane_key=lane_keys.get(lane, ''), shown=n, reviewed=rv, disagreed=dg,
+                         coverage=rv / n if n else 0, rate=rate, threshold=threshold,
+                         rewrite=rate is not None and rate > threshold))
     return rows
 
 
@@ -78,17 +75,21 @@ def time_summary(time_log, ledger_invoices_per_month=None):
                 ledger_invoices_per_month=ledger_invoices_per_month, process_doc_invoices_per_month=450)
 
 
-def daily_update(run, worklist_rows, override_rows, rejected_overrides, warnings):
+def daily_update(worklist_rows, override_rows, rejected_overrides, warnings, config_changes=()):
     """Draft of the COO's short update. Order: what the tool got wrong, what went right, blockers.
     A person reads it and sends it."""
     wrong = [f'Rule {r["rule"]} ({r["lane"]}): {r["disagreed"]} of {r["reviewed"]} reviewed rows overridden'
+             + (' - over the threshold, to be rewritten' if r['rewrite'] else '')
              for r in override_rows if r['disagreed']]
-    wrong += [f'Override for {o.get("invoice_id") or o.get("lead_id")} rejected: missing reason, name or date'
-              for o in rejected_overrides]
+    wrong += [f'Override for {o.get("invoice_id") or o.get("lead_id")} not applied: '
+              f'{o.get("problem", "missing reason, name or date")}' for o in rejected_overrides]
+    wrong += [f'{r["invoice_id"]}: {r["facts_changed"]}' for r in worklist_rows if r.get('facts_changed')]
     lanes = collections.Counter(r['lane'] for r in worklist_rows)
     right = [f'{len(worklist_rows)} overdue invoices placed in lanes: ' +
              ', '.join(f'{k} {v}' for k, v in lanes.most_common())]
     reviewed = sum(r['reviewed'] for r in override_rows)
     if reviewed:
         right.append(f'{reviewed - sum(r["disagreed"] for r in override_rows)} of {reviewed} reviewed rows agreed with.')
-    return dict(wrong=wrong or ['No disagreements recorded yet.'], right=right, blockers=warnings or ['None.'])
+    right += list(config_changes)
+    blockers = [w for w in warnings if not w.startswith('Collections override')]   # already listed under wrong
+    return dict(wrong=wrong or ['No disagreements recorded yet.'], right=right, blockers=blockers or ['None.'])

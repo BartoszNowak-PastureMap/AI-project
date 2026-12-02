@@ -42,7 +42,7 @@
 <div class="tablewrap"><table><thead><tr><th>Invoice</th><th>Issued</th><th>Due</th><th class="num">Amount</th><th class="num">Days past due</th><th>Status</th><th>Collections lane</th></tr></thead><tbody>
 {% for i in invoices %}{% set w = wl.get(i.invoice_id) %}
 <tr><td>{{ i.invoice_id }}</td><td>{{ i.issue_date }}</td><td>{{ i.due_date }}</td><td class="num">{{ i.amount|money }}</td><td class="num">{{ i.days_past_due }}</td><td>{{ i.status }}</td>
-<td>{% if w %}<a href="{{ url_for('collections_view', am=f.account_manager) }}#{{ i.invoice_id }}"><span class="lane {{ lane_class.get(w.lane,'') }}">{{ w.lane }}</span></a> <small>{{ w.why[:140] }}</small>{% else %}<small class="muted">not yet due</small>{% endif %}</td></tr>
+<td>{% if w %}<a href="{{ url_for('collections_view', am=f.account_manager) }}#{{ i.invoice_id }}"><span class="lane {{ lane_class.get(w.lane_key,'') }}">{{ w.lane }}</span></a> <small>{{ w.why[:140] }}</small>{% else %}<small class="muted">not yet due</small>{% endif %}</td></tr>
 {% endfor %}</tbody></table></div>
 {% else %}<p class="muted">No unpaid invoices.</p>{% endif %}
 

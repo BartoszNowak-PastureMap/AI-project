@@ -21,7 +21,7 @@
 <div class="cards">
   <div class="card"><div class="n">{{ n_customers }}</div><div class="l">active customers</div></div>
   <div class="card"><div class="n">{{ at_risk }}</div><div class="l">renewals in the next 120 days with a red health badge</div></div>
-  <div class="card"><div class="n">{{ lanes.values()|sum(attribute=0) }}</div><div class="l">overdue invoices in the collections worklist</div></div>
+  <div class="card"><div class="n">{{ lanes.values()|sum(attribute='n') }}</div><div class="l">overdue invoices in the collections worklist</div></div>
   <div class="card"><div class="n">{{ prospects }}</div><div class="l">real prospects in lead triage (last {{ run.config.lead_triage_days if run.config else 30 }} days)</div></div>
   <div class="card"><div class="n">{{ open_fixes.values()|sum }}</div><div class="l">data fixes open</div></div>
 </div>
@@ -38,7 +38,7 @@
   <div class="panel">
     <h3>Your customers' overdue invoices</h3>
     {% if mine.overdue %}<table><thead><tr><th>Invoice</th><th>Customer</th><th>Lane</th><th class="num">Amount</th></tr></thead><tbody>
-      {% for r in mine.overdue %}<tr><td>{{ r.invoice_id }}</td><td><a href="{{ url_for('customer', cid=r.customer_id) }}">{{ r.customer }}</a></td><td><span class="lane {{ lane_class.get(r.lane,'') }}">{{ r.lane }}</span></td><td class="num">{{ r.amount|money }}</td></tr>{% endfor %}
+      {% for r in mine.overdue %}<tr><td>{{ r.invoice_id }}</td><td><a href="{{ url_for('customer', cid=r.customer_id) }}">{{ r.customer }}</a></td><td><span class="lane {{ lane_class.get(r.lane_key,'') }}">{{ r.lane }}</span></td><td class="num">{{ r.amount|money }}</td></tr>{% endfor %}
     </tbody></table><p class="small muted">Finance tells you before contacting your customer. <a href="{{ url_for('collections_view', am=me.name) }}">See the evidence →</a></p>
     {% else %}<p class="muted small">None.</p>{% endif %}
   </div>
@@ -58,6 +58,6 @@
 
 <h2>Collections at a glance</h2>
 <div class="cards">
-{% for lane, v in lanes.items() if v[0] %}<a class="card" href="{{ url_for('collections_view', lane=lane) }}" style="color:inherit"><span class="lane {{ lane_class.get(lane,'') }}">{{ lane }}</span><div class="n">{{ v[0] }}</div><div class="l">{{ v[1]|money }}</div></a>{% endfor %}
+{% for key, v in lanes.items() if v.n %}<a class="card" href="{{ url_for('collections_view', lane=key) }}" style="color:inherit"><span class="lane {{ lane_class.get(key,'') }}">{{ v.name }}</span><div class="n">{{ v.n }}</div><div class="l">{{ v.amount|money }}</div></a>{% endfor %}
 </div>
 {% endblock %}

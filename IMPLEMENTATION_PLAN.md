@@ -28,6 +28,8 @@ This plan turns `PITCH.md` into build work. Every requirement in the pitch maps 
 | G10 | No Google Sheet, time log, time model or end-of-week report. | 5, 6, 7 |
 | G11 | Output files (`worklist.csv`, `worklist.html`) are written next to the code and are not gitignored, so customer data can be committed by mistake. | Data handling |
 
+**Status, 2 December 2026:** WP1 is built and tested. It closes G1–G9 and G11 in the worklist itself. G3 (the weekly override report) and G10 (the Sheet, time log and reports) depend on WP2 and WP3. The findings are under "WP1 findings" below.
+
 **Missing from the repo:** the analysis code behind the other "Done means" figures. That covers renewals, expansion, stale contacts, the 352 aliases, the junk-lead rules and the matcher back-test. Those figures have to be **re-derived** (section 7).
 
 ## 2. Ground rules
@@ -94,6 +96,7 @@ These come from the pitch and apply to every work package.
   - **Flask** is the one new dependency. It is BSD-licensed, so there is no vendor and no cost, and it is pinned in `requirements.txt`.
   - **Jinja** comes with Flask and renders the pages.
   - **No JavaScript build and no CDN.** Table sorting and filtering use a small inline script, so the pages work offline.
+- **Look and feel:** a modern design system (WP10), built with the same plain HTML, CSS and inline script. The first users see the new design.
 - **The engine stays separate from the app.** The engine uses the standard library only. Only `radar/web/` imports Flask, so the morning run, the reports and the Sheet feed still work if the app is down.
 - **Why Flask over Streamlit:**
   - Flask gives each view a stable URL, so a Customer 360 page can be linked from any row, or pasted into Slack for a colleague who has the app.
@@ -170,6 +173,7 @@ Packages are listed in build order.
 - **WP1 to WP3, before Monday:** the shadow week depends on them.
 - **WP4 to WP8, the one-day build:** they produce the data for the web app's pages. The app itself (section 3a) is built in the same day.
 - **WP9:** only on the COO's decisions.
+- **WP10, day 3:** the visual redesign, finished before the first users open the app.
 
 Every view in WP5 to WP8 is finished only when its web-app page shows it.
 
@@ -240,6 +244,30 @@ Every view in WP5 to WP8 is finished only when its web-app page shows it.
 **WP1.9 Housekeeping (G11).**
 - Outputs go to `radar/out/` (gitignored) or to the Drive `out/` folder.
 - Daily snapshots `worklist_YYYY-MM-DD.csv` are kept in Drive, because the override report needs them.
+
+### WP1 findings (built 2 December 2026)
+
+These go to the COO and the VP Finance in the hand-over note.
+
+- **One invoice changes lane: INV-25539, Banerjee Petrov Engineers ($2,652), from VP review to Check.** Ticket T880432 (19 August, solved) disputes this invoice: a module the customer cancelled is still charged. The old fixed window (tickets from 1 September) missed it, and the issue-date window catches it (WP1.6). As a result:
+  - there are 11 solved disputes instead of 10, and 14 written disputes ($309k) instead of 13;
+  - the lanes are Check 12 and VP review 0.
+
+  Reported, not tuned.
+- **Citations.** The new spellings ("INV 25730", "INV25730", "invoice #25730") find no new citations. The data room still cites 14 overdue invoices, the same as before (WP1.2).
+- **Escalation phrases.** The phrases mark 7 tickets, against 30 for the old single words. Most of the old matches were "legal entity" and "cancel a pending invite". The hand review is in `radar/tests/fixtures/escalation_review.csv` and awaits a person's sign-off:
+  - 4 are real escalations: a chargeback, a cancelled account, a possible report to a regulator, and the customer's solicitor being involved.
+  - 3 are not:
+    - T880311 is a law firm's "supervising attorney" in a how-to question.
+    - T880432 and T880648 are module cancellations, which the citation rule catches anyway.
+  - One real escalation is missed by both old and new rules: T880142, "intends to send something formal". See section 10.
+
+  All the matches are on solved tickets, so the Hold count stays 3.
+- **Card day count.** In the ledger, card invoices are due on their issue date, which is the charge date. `days_past_due` therefore counts from the charge, and the 150-day countdown is not 30 days off. 18 card invoices in history had 30-day terms; none is open today. The VP Finance should still confirm that the Stripe write-off counts from the charge.
+- **Card failures in the 51–75 buffer** now go to Top-50 like the named list. No open card failure is in the buffer today, so no row moves.
+- **K3 (an unresolved payer with the same amount)** moves no invoice on the data room: every unapplied receipt's payer resolves.
+- **Card actions** now name the step for the plan: a call for Growth accounts, another note otherwise. All 16 card rows have new action text; the lanes are unchanged.
+- **Golden file.** `radar/tests/golden/worklist_2026-10-31.csv` is frozen. The test lists the deliberate differences above, and fails on any other.
 
 ### WP2. The AR Specialist's Google Sheet (before Monday)
 
@@ -402,20 +430,63 @@ All four reports run as scripts and are also shown at `/reports` in the web app,
 | Day-8 and day-30 notes | Not written | VP Finance to write. |
 | 45-day "FINAL NOTICE" | Never renders | Set to `never_render: true`. |
 
+### WP10. Modern visual design (day 3, before the first users)
+
+The first version of the app works but looks dated: dense tables, a plain header and default form controls. People judge a tool in the first minute, and most of Radar's users are not technical. The redesign should make Radar look and feel like a 2026 product, without breaking any ground rule.
+
+**Constraints, unchanged from section 3a:**
+- Plain HTML, CSS and a small inline script. No JavaScript build, no CDN and no external requests, so the app still works offline.
+- No new vendor, library or cost. A self-hosted open-source font (for example Inter, SIL Open Font License) and an icon set (for example Lucide, ISC licence) are allowed only as files committed to `radar/web/static/`.
+- The engine, the routes and the data rules do not change. This is a template and stylesheet change.
+
+**What changes:**
+- **Design tokens.** One set of CSS custom properties defines colour, type scale, spacing, radius and shadow. Every page uses them, and nothing has a hard-coded colour.
+- **App shell.**
+  - A left sidebar with icons for the six views, collapsing to a top bar on narrow screens.
+  - A slim top bar holding the global customer search (also opened with `/` or `Ctrl+K`), the freshness status as a compact pill instead of a full-width banner, and the user's name.
+- **Light and dark themes.** The theme follows the system setting, with a toggle remembered in local storage.
+- **Typography and density.**
+  - One type scale with tabular figures for money and days.
+  - A comfortable/compact density toggle on tables.
+- **Lanes, badges and status.**
+  - Each lane has one consistent colour, an icon and a pill shape, used everywhere. Colour is never the only signal.
+  - Health badges, countdowns and override notes get the same treatment.
+- **Tables.**
+  - A sticky header and quieter row lines.
+  - Long evidence text collapses to one line and opens in a side panel (a slide-over drawer) instead of stretching the row.
+  - Filters become a toolbar of segmented controls and chips.
+- **Dashboard cards.** Home and the page headers get KPI tiles with a short trend or a share bar in inline SVG.
+- **Customer 360.** A header card with the health ring, ARR, renewal countdown and account manager. Below it, tabs or sections for invoices, tickets, leads and fixes, with a larger seat-use chart.
+- **Forms and feedback.**
+  - Override and confirm forms open in a small dialog with the reason field focused.
+  - Flash messages become toasts.
+  - Empty states explain what will appear and who supplies it.
+- **Accessibility.** WCAG 2.2 AA contrast in both themes, visible focus rings, full keyboard use, and correct table semantics for screen readers.
+- **Print.** Printed and saved pages keep the clean tables, without navigation.
+
+**Done when:**
+- Every page uses the new shell and tokens, in both themes, at desktop and laptop widths.
+- All existing web tests pass, plus three new tests:
+  - No template or stylesheet references an external URL.
+  - Every page has exactly one `<h1>` and a skip link.
+  - The lane colours and labels come from a single definition.
+- A contrast check of the token pairs passes AA.
+- The VP Finance and one account manager review screenshots before the day-3 setup, and their comments are addressed or noted.
+
 ## 5. Schedule
 
 | When | Work | Done when |
 |---|---|---|
 | Day 1 | WP1 and WP2, including the golden test. The web app shell: layout, freshness banner, profile, `/collections`. | All WP1 tests pass. The Sheet round-trips an override end to end. `/collections` shows the same rows as the Sheet. A dry run of the runbook takes under 20 minutes. |
 | Day 2 (the pitch's one-day build) | Hours 1–2 WP4; hour 3 matcher back-test; hour 4 WP5 and the WP7 rules; hours 5–7 the `/customer`, `/renewals`, `/leads`, `/fixes` and home pages; hour 8 acceptance run and demo in the web app | Section 7 passes, or each miss is written up. Every page renders on the data room. |
-| Day 3 | `/reports`, launchers, setup on the machines of the first users (VP Finance, one account manager, the SDR, the Sales Ops Analyst, the COO) | Each first user opens the app from the launcher without help |
+| Day 3 | WP10 visual redesign first. Then `/reports`, launchers, and setup on the machines of the first users (VP Finance, one account manager, the SDR, the Sales Ops Analyst, the COO). | WP10's done-when is met. Each first user opens the app from the launcher without help. |
 | Before Monday | VP Finance confirms the top-50 list and sends the invoice count. Head of Support names the sanitiser owner. Someone close to the AR Specialist checks she is comfortable. | Owners in section 9 |
 | Shadow week | WP3 reports, daily updates, WP1 rule fixes from her disagreements. The other users work from the app, and their problems go into the daily update. | The end-of-week page, read in `/reports`, goes to the COO |
 | Week 2 or later | WP9, only on the COO's decisions | |
 
 The pitch calls the whole app "a day". Two pieces of work come on top of that:
 - **Hardening the built worklist (WP1 to WP3),** which comes first because the shadow week depends on it.
-- **Day 3 setup work:** the reports page, the launchers and getting the app onto people's machines.
+- **Day 3 setup work:** the visual redesign (WP10), the reports page, the launchers and getting the app onto people's machines.
 
 ## 6. Tests
 
@@ -456,6 +527,7 @@ The pitch calls the whole app "a day". Two pieces of work come on top of that:
   - **Stale data.** A run that is not from today shows the red banner.
   - **Separation.** The engine modules run without Flask installed.
   - **Receipt aliases.** An alias confirmed once is not used for receipt matching.
+  - **Design (WP10).** No external URLs in templates or static files; one `<h1>` and a skip link per page; lane colours and labels come from one definition.
 - **Send allowlist** (once WP9 exists). Top-50, Hold, Flag, Check and VP review can never be sent.
 - **Sanitiser.** The self-test, plus the escalation regression fixture.
 
@@ -497,6 +569,7 @@ A figure that cannot be reproduced with a defensible rule is reported to the COO
 | R6 Honest hours model; invoice count and time log recalibrate it; Check closure report | WP3, `check_report.py` | Shadow-week page |
 | R7 Sanitiser on every export; 160-character snippet; first export read by eye; Google Sheet with worklist, overrides and Check-log tabs | WP1.1, WP1.2, WP2 | Sanitised-input tests; Support sign-off on day 1 |
 | R8 Repeat-late outreach parked | Not built | Revisit after the time log |
+| A tool people want to open: modern, accessible look | WP10 | Design tests, AA contrast check, screenshot review by the VP Finance and an account manager |
 | Shadow-week protocol: five-invoice test, baseline guess, light overrides, no Python, daily updates leading with errors, end-of-week page | WP2 (Monday tab), WP3 | Monday session, daily updates |
 
 ## 9. What depends on people
@@ -518,6 +591,8 @@ The tool shows each missing item rather than guessing.
 
 - **Re-derived figures may not match the pitch.** The original analysis code is not in the repo. The mitigation is section 7's rule: report the gap, do not force it.
 - **Escalation phrases may now miss a real escalation.** A how-to Flag is visible beside the draft and nothing sends in stage 0, so a miss shows up as a disagreement in the shadow week.
+  - One known miss on the data room is T880142, "send something formal about the overcharging".
+  - Many customers are law firms, so "attorney", "lawyer" and "solicitor" also turn up in ordinary questions (T880311). Support and the AR Specialist should review the phrase list after the shadow week. She can change it in the Config tab, and Support re-runs the sanitiser with it.
 - **Disputes made by phone or through the account manager stay invisible.** Corbin Media's credit-note ticket does not cite its invoice. Her override is the remedy, and the override report shows how often it happens.
 - **Exports arriving late each morning.** The runbook takes about 15 minutes, and a late input goes to the COO the same day.
 - **The Sheet's protected ranges and Apps Script triggers depend on Workspace admin settings.** Check these on day 1.
