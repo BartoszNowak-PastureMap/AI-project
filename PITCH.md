@@ -145,6 +145,11 @@ Account Radar is a small web app that reads the exports Ledgerline already produ
 
 Top-50, Hold, Flag and Check never auto-send. Stage 2 needs a Gmail or HubSpot send connection, which is a second-week build and not part of the first release.
 
+**Decision rules (COO):**
+- **Batch approval and auto-send are separate decisions.** The COO makes each one only after seeing the shadow-week numbers: the override rate, how quickly Check cases close, and the AR Specialist's measured minutes against the 16 hours.
+- **Cost:** if the send connection or anything later carries a monthly cost, the estimate goes to the COO before we commit. The shadow week adds none: standard-library Python, no new vendor, and a Google Sheet inside the existing Workspace.
+- **Ownership:** the tool only works if the AR Specialist sees it as her tool. Before Monday, someone who works with her checks that she is comfortable running the shadow week. She can change the rules and the lane names, and she owns the overrides.
+
 **6. No made-up numbers.**
 - The COO asked for 16 hours a week down to under 5, a 70% cut. We cannot support that.
 - **The honest commitment is about half: roughly 16 hours down to roughly 9.** Auto-send alone saves about an hour of that, because calls, payment plans, escalations and review are what remain.
@@ -168,13 +173,45 @@ Top-50, Hold, Flag and Check never auto-send. Stage 2 needs a Gmail or HubSpot s
 
 | Item | Owner |
 |---|---|
-| Confirm the top-50 list; what a write-off does to the account; whether the auto write-off is a Stripe setting Finance owns; approval path above $2,000 | VP Finance |
+| Confirm the top-50 list, **by Monday**; what a write-off does to the account; whether the auto write-off is a Stripe setting Finance owns; approval path above $2,000 | VP Finance |
+| Real monthly invoice count, **to the Account Radar team by Monday** | VP Finance (asked by the COO) |
 | One-week time log | AR Specialist (Priya) |
-| Real monthly invoice count | Finance |
-| Daily sanitised ticket export during the shadow week | Head of Support |
+| Name someone to run the sanitiser each morning, **by Monday**; then the daily sanitised ticket export | Head of Support (asked by the COO) |
 | Approve the card and reminder templates; write the day-8 and day-30 notes | VP Finance |
-| Set up the Google Sheet and its tabs | Account Radar team |
+| Set up the Google Sheet and its tabs **so the AR Specialist never touches Python** | Account Radar team |
 | Check what became of the 10 solved disputes: credited, reissued or still wrong | Finance and Support |
+
+## Shadow-week protocol
+
+The COO has approved moving to implementation. The shadow week runs as follows.
+
+**Monday morning with the AR Specialist (about 45 minutes).**
+- Her agreement, and her objections to any lane or rule.
+- **The five-invoice test:** she picks five overdue invoices she knows well, and we check the lane and reason the tool gave each.
+- **Her baseline guess** of how the 16 hours split by step, recorded before she sees the lanes.
+- How to keep her time log.
+- **Protected if time gets squeezed:** the five-invoice test and the baseline guess are the two parts the COO wants kept.
+
+**Overrides: the lighter version.**
+- She does not decide every invoice twice. She marks agree or disagree only on the rows she touches, and an override still needs a reason.
+- Deciding every invoice twice while logging every touch is too heavy a week for someone already at 16 hours. If the exercise feels like extra work, she will judge the tool by that.
+
+**She never touches Python.** The Google Sheet is her only interface. Someone else runs the script each morning, and Support's sanitiser owner supplies the ticket export.
+
+**Before Monday (asked by the COO).**
+- The VP Finance confirms the top-50 list and gets the real invoice count to the Account Radar team.
+- The Head of Support names someone to run the sanitiser each morning.
+
+**Updates to the COO during the week.**
+- Short, and each one **leads with what the tool got wrong**, then what went right.
+- **If something blocks us, we message the COO the same day and do not work around it.** Examples: exports arriving late, or Support not naming a sanitiser owner by Monday.
+
+**End of week: one page for the COO.**
+1. **The AR Specialist's measured hours against the 16**, using her log.
+2. **The override rate by lane.**
+3. **How the Check cases closed:** how many in a minute, how many dragged, and what the quick ones turned out to be.
+
+These are the numbers the COO uses to decide on batch approval and on auto-send, as two separate decisions.
 
 ## What the collections worklist shows on the real ledger
 

@@ -1,0 +1,531 @@
+# Account Radar: implementation plan
+
+This plan turns `PITCH.md` into build work. Every requirement in the pitch maps to a work package and a test (section 8). The data room is the development fixture. In the shadow week the same code reads the daily exports instead.
+
+**The main deliverable is the Account Radar web app.** It is a Flask app that each person runs on their own machine (section 3a). It shows all five views, and it is how everyone works with Radar: account managers, the SDR, Sales Ops, Finance leadership and the COO. The one exception is the AR Specialist. She keeps a Google Sheet that is fed from the same run, because the agreed shadow-week protocol makes the Sheet her interface.
+
+## 1. Where we start
+
+**Already built, and checked on 2 December 2026:**
+- `radar/worklist.py` reproduces the pitch's lane table exactly: 54 overdue invoices, $633,245, and the same count and dollars in every lane.
+- `radar/sanitise_tickets.py --selftest` passes.
+- `radar/check_report.py` exists. `radar/check_log.csv` and `radar/overrides.csv` exist but are empty.
+- `radar/top50.csv` holds 50 named accounts.
+
+**Gaps in the built worklist, measured against the agreed requirements.** These must be closed before the shadow week starts.
+
+| # | Gap | Requirement it breaks |
+|---|---|---|
+| G1 | If `TICKETS_CSV` is not set, the worklist reads full ticket text from `support/tickets.csv`. | 7: full ticket text never leaves Support |
+| G2 | An override is accepted with an empty reason, and it replaces the rule that fired, so overrides cannot be counted by rule. | 4: reason required; weekly report by rule |
+| G3 | No weekly override report. | 4 |
+| G4 | The escalation word "cancel" also matches how-to questions such as "how do I cancel an invoice I sent my client?". That would freeze an invoice. The pattern also misses "cancelled" and "regulatory". | 1: a how-to question never freezes an invoice |
+| G5 | A failed-card invoice from a top-50 customer lands in the Top-50 lane and loses its write-off countdown. | 2: the tool shows a countdown |
+| G6 | If `top50.csv` is missing, the script quietly rebuilds it from ARR. The list belongs to the VP Finance. | 3: named list, owned and confirmed by the VP Finance |
+| G7 | Lane names and thresholds are hard-coded, so the AR Specialist cannot change them without Python. | 5: she can change rules and lane names |
+| G8 | The as-of date (31 Oct 2026) and the window for solved-dispute tickets (on or after 1 Sep 2026) are hard-coded. | Daily runs on fresh exports |
+| G9 | No account manager column, although policy says to tell the account manager before Finance contacts their customer. | Collections policy; stage 2 precondition |
+| G10 | No Google Sheet, time log, time model or end-of-week report. | 5, 6, 7 |
+| G11 | Output files (`worklist.csv`, `worklist.html`) are written next to the code and are not gitignored, so customer data can be committed by mistake. | Data handling |
+
+**Missing from the repo:** the analysis code behind the other "Done means" figures. That covers renewals, expansion, stale contacts, the 352 aliases, the junk-lead rules and the matcher back-test. Those figures have to be **re-derived** (section 7).
+
+## 2. Ground rules
+
+These come from the pitch and apply to every work package.
+
+1. **Read-only, sends nothing.** Nothing is written to HubSpot, Stripe, QuickBooks or Zendesk. No code path sends email until the COO decides on stage 2. A test enforces both.
+2. **No new vendor, host or cost.**
+   - **Local only:** the web app runs on each person's own machine, so no host is needed.
+   - **Libraries:** the engine and tests use only the Python standard library. Flask (open source, no cost) is the only added library, and only the web app uses it.
+   - **Shared files:** they move through Drive in the existing Workspace.
+   - **Cost:** if anything would carry a monthly cost, the estimate goes to the COO before we commit.
+3. **Ticket text.** Every part of Radar reads the sanitised export only. That covers the worklist, Customer 360 and the renewal radar, not just Finance's view.
+4. **Cautious default.** An invoice reaches Standard only by passing every check. Anything ambiguous goes to Check.
+5. **No made-up numbers.**
+   - Every figure shown comes from a script in this repo.
+   - Assumed minutes are labelled "assumed" wherever they appear.
+   - If a re-derived figure disagrees with the pitch, we report the difference. We do not tune rules until they hit the pitch's number.
+6. **It is the AR Specialist's tool.** Her interface is the Google Sheet, and she never touches Python. She may also open the web app if she wants to, but nothing in her week depends on it.
+7. **Everyone else uses the web app.** No view is built only in a Sheet.
+8. **Blockers.** If something blocks us, we message the COO the same day and do not work around it.
+
+## 3. Architecture
+
+```
+ Daily exports (QuickBooks, HubSpot, Stripe)      Support runs sanitise_tickets.py
+                     \                                  /
+                      v                                v
+              Drive folder "Account Radar/in/"   (Finance + Radar team only)
+                                   |
+                       radar/run_daily.py   (run each morning by a named person)
+                                   |
+   load -> resolve identities -> collections | renewals | leads | data fixes | customer 360
+                                   |
+              Drive folder "Account Radar/out/"   CSV per view
+                     /                                   \
+   Account Radar web app (Flask, local)            Collections Google Sheet
+   MAIN INTERFACE: AMs, SDR, Sales Ops,            AR Specialist only
+   VP Finance, Head of CS, COO                     (Apps Script imports out/)
+            |                                              |
+   from_app/: lead_overrides.csv,                  from_sheet/: overrides.csv, check_log.csv,
+   fix_confirmations.csv                           time_log.csv, config.csv, top50.csv
+            \                                              /
+                         read by the next morning's run
+```
+
+- **Loader.** One module reads every export. It checks the column headers against the data-room schema and stops with a clear error on any mismatch. It also checks the export date: if exports are not from today, the run stops, nothing is published, and the runner messages the COO.
+- **Swap path.** API pulls can replace the CSVs later by replacing the loader only. The views do not change.
+- **Two interfaces read the same run output:**
+  - **The Account Radar web app** is the main deliverable and the way everyone except the AR Specialist uses Radar. See section 3a.
+  - **The Collections Google Sheet (Finance only)** is a feed for the AR Specialist. Its tabs are README, Worklist, Overrides, Check log, Time log, Config, Top-50, Monday and Daily summary (WP2).
+- **One place to record each decision.** Each kind of decision has exactly one place where it is entered, so nothing is ever recorded twice:
+
+  | Decision | Entered in | Shown in |
+  |---|---|---|
+  | Collections overrides, Check log, time log, collections config, top-50 confirmation | The Sheet | Web app, read-only |
+  | Lead overrides (SDR) | Web app, `/leads` | Web app |
+  | Data fixes confirmed, including new aliases (Sales Ops) | Web app, `/fixes` | Web app |
+
+### 3a. The Account Radar web app (main deliverable)
+
+**Framework: Flask with Jinja templates, plus plain HTML and CSS.**
+- **Libraries:**
+  - **Flask** is the one new dependency. It is BSD-licensed, so there is no vendor and no cost, and it is pinned in `requirements.txt`.
+  - **Jinja** comes with Flask and renders the pages.
+  - **No JavaScript build and no CDN.** Table sorting and filtering use a small inline script, so the pages work offline.
+- **The engine stays separate from the app.** The engine uses the standard library only. Only `radar/web/` imports Flask, so the morning run, the reports and the Sheet feed still work if the app is down.
+- **Why Flask over Streamlit:**
+  - Flask gives each view a stable URL, so a Customer 360 page can be linked from any row, or pasted into Slack for a colleague who has the app.
+  - The pages are plain HTML tables that print and save well.
+  - Streamlit reruns the whole script on every click and is harder to keep read-only.
+
+**How people run it.**
+- **One-time setup, about 10 minutes per person, done by the Radar team:**
+  - Python 3 and `pip install -r requirements.txt`.
+  - Drive for desktop syncs the `Account Radar/out/` folder.
+  - A double-click launcher (`Account Radar.command` on Mac, `Account Radar.bat` on Windows) starts the app and opens the browser.
+- **Local only:** it listens on `127.0.0.1:8050`, never on the network.
+- **No host:** each person runs their own copy, and no server is shared.
+- **What it reads:**
+  - It reads the latest run from the synced `out/` folder, the same files the Sheet imports.
+  - It never reads raw exports, the data room or full ticket text.
+- **Who sees what:** whoever can see the Drive folder can see the data, so Drive sharing is the access control. Access is unchanged from today.
+- **Identity:** on first launch the app asks for the person's name and role and stores them locally. These stamp every override and confirmation. This is enough while there is no shared server.
+- **Freshness:** a banner on every page shows the as-of date. If the run in `out/` is not from today, the banner turns red and says who to contact.
+- **The morning runner:** the runner (WP2 runbook) starts the app with `--runner`, which adds a "Run today's update" button. Nobody else can trigger a run, so the shared `out/` folder has one writer.
+
+**Pages, and who each is for:**
+
+| URL | View | Main users | Contents |
+|---|---|---|---|
+| `/` | Home | Everyone | Customer search, plus the person's own work today: their renewals at risk, their customers' overdue invoices, leads waiting for them, data fixes open. Warnings: unconfirmed top-50, stale data. |
+| `/customer/<id>` | Customer 360 | Everyone (OPS-3) | All WP6 fields, the seat-use trend as an inline SVG sparkline, the health badge with its reasons, and links to the customer's invoices, tickets and leads |
+| `/collections` | Collections worklist | VP Finance, account managers, COO | Every lane with its rule, evidence, countdown and action, plus the AR Specialist's Sheet overrides, read-only. Account managers can filter to their own customers, and see "Finance will contact" before it happens. |
+| `/renewals` | Renewal radar | Account managers, Head of CS | Next 120 days ranked by risk, with the reason points; expansion filter; filter by account manager |
+| `/leads` | Lead triage | SDR, account managers | Three lanes (Junk, Existing customer, Real prospect), each with a reason. The SDR can override any flag. Junk is set aside, never deleted. |
+| `/fixes` | Data fix list | Sales Ops Analyst | All fix types with a suggested fix, a confirm or reject action, and a CSV download |
+| `/reports` | Shadow week and rules | COO, VP Finance, Radar team | Override rate by rule and lane, Check closure, time model with assumed and measured figures, the daily update draft, and the end-of-week page (WP3), each rendered from the same scripts |
+
+**Data rules for the web app:**
+- **Never writes to company systems or sends anything:** HubSpot, Stripe, QuickBooks, Zendesk and email are out of reach. There is no code path to them.
+- **It writes three small files to the synced Drive `from_app/` folder,** each stamped with name, role and date:
+  - `lead_overrides.csv`: a reason is required.
+  - `fix_confirmations.csv`: confirmed aliases feed identity resolution the next morning.
+  - The runner's "Run today's update" button.
+- **One file per writer.** Each person's app writes its own file (for example `lead_overrides_<name>.csv`), and the morning run merges them, so two people never edit the same file through Drive sync.
+- **Ticket text:** sanitised snippets only, with the same input check as the worklist.
+- **Collections stay with the Sheet.** The app has no collections override form. That decision belongs to the AR Specialist in the Sheet, as agreed.
+
+### Repo layout
+
+These paths stay where they are, because the pitch and the people involved refer to them: `radar/worklist.py`, `radar/sanitise_tickets.py`, `radar/check_report.py`, `radar/top50.csv`, `radar/check_log.csv`, `radar/overrides.csv`.
+
+```
+radar/
+  run_daily.py            one command for the morning runner
+  worklist.py             collections entry point (unchanged outputs)
+  sanitise_tickets.py     Support's tool, stays a single self-contained file
+  check_report.py         existing
+  override_report.py      new: weekly overrides by rule and lane
+  shadow_week_report.py   new: the COO's one page
+  daily_update.py         new: draft of the daily COO update
+  time_model.py           new: hours model, assumptions visible
+  lib/  load.py config.py identity.py matcher.py collections_rules.py
+        renewals.py leads.py datafix.py customer360.py outputs.py
+  config/  defaults.csv  lanes.csv  time_assumptions.csv  templates/*.md
+  web/     __main__.py app.py profile.py templates/*.html static/radar.css   (Flask, local only)
+  launchers/  Account Radar.command  Account Radar.bat
+  sheets/  collections.gs   (Apps Script, kept in git)
+requirements.txt          flask (pinned); the only dependency, used by radar/web only
+  tests/   unit, golden and acceptance tests
+  out/     gitignored
+```
+
+- **Real data.** In production, the live versions of `top50.csv`, `overrides.csv` and `check_log.csv` live in Drive, exported from the Sheet. The repo copies are development fixtures.
+
+## 4. Work packages
+
+Packages are listed in build order.
+- **WP1 to WP3, before Monday:** the shadow week depends on them.
+- **WP4 to WP8, the one-day build:** they produce the data for the web app's pages. The app itself (section 3a) is built in the same day.
+- **WP9:** only on the COO's decisions.
+
+Every view in WP5 to WP8 is finished only when its web-app page shows it.
+
+### WP1. Collections hardening (before Monday)
+
+**Step 1, first: freeze today's output as a golden file** (`tests/golden/worklist_2026-10-31.csv`). Every refactor must reproduce it, except for differences this plan lists on purpose (WP1.4 and WP1.5).
+
+**WP1.1 Sanitised tickets only (G1).**
+- The worklist refuses any tickets file that is not sanitiser output: the columns must be exactly the sanitiser's set, and every body must be 160 characters or fewer before the markers. There is no default path to `support/tickets.csv`.
+- Rules read the `[cites: …]` and `[esc: …]` markers rather than searching the text, so the sanitiser is the single place where citations and escalation words are found.
+
+**WP1.2 Sanitiser improvements (Support's file, still self-contained).**
+- **Citations.** Also recognise "INV 25730", "INV25730" and "invoice #25730", written out as `INV-25730`. Re-run on the 1,041 tickets.
+  - If the 13 cited invoices become more than 13, report the new ones to the COO before using them.
+- **Escalation phrases (G4).** Match phrases about the customer's relationship with Ledgerline, not single words:
+  - legal action, lawyer, attorney, solicitor
+  - regulator and regulatory
+  - chargeback and dispute the charge
+  - cancel or cancelling our subscription, account, contract or plan, and cancellation
+- **Escalation review by hand.** Every ticket that matches the escalation phrases is read by a person, and the list is kept in `tests/fixtures/escalation_review.csv` as a regression test.
+  - The 3 Holds today are all citation holds, so the Hold count should stay 3.
+- **Version marker.** The sanitiser stamps a `sanitiser_version` column, which the worklist checks.
+
+**WP1.3 Overrides (G2).**
+- **Schema:** `invoice_id, verdict (agree|disagree), lane, reason, who, date, original_lane, original_rule`.
+- **Validation.** A disagree row with no reason, no name or no date is rejected. It shows in red on the Daily summary and is not applied.
+- **Rules still run first.** The rules always run, and the override is then applied on top. The row shows both: "Override (Priya, 3 Nov): CHECK. Rule said STANDARD (S1)".
+- **Persistence.** Overrides are keyed by invoice and survive every run. If the rule that would fire today differs from `original_rule`, the row says "facts changed since your override".
+- **Old files.** A row in the old `overrides.csv` format counts as a disagree.
+
+**WP1.4 Failed cards (G5, requirement 2).**
+- The countdown (150 minus days past due) appears on **every** failed-card row, whatever its lane.
+- A top-50 card failure stays in Top-50 (a person writes), with the card action and countdown shown beside it.
+- The 51–75 buffer and the named top-50 are treated alike for card failures. Today they differ, so this is a deliberate change from the golden file.
+- **Steps by day:** 0–7 stay out; 8 first note; 30 second note; 60 a call for Growth accounts and a second note otherwise; 120 the review queue, help note first and then a person decides the write-off; 150 automatic write-off.
+- **No switch.** The tool has no way to stop the automatic write-off.
+- **Above $2,000.** The row says "approval path to be confirmed by VP Finance" until the VP Finance confirms it.
+- **Check the day count.** Confirm from `invoices.csv` whether `days_past_due` counts from the card charge or from the due date. Policy says card customers are charged on the invoice date and invoices are due at 30 days.
+  - If it counts from the due date, the 150-day countdown is off by 30 days. That goes to the VP Finance together with the Stripe dunning question.
+
+**WP1.5 Top-50 (G6, requirement 3).**
+- If the top-50 list is missing, the run stops. A separate command, `run_daily.py --propose-top50`, writes a *proposal* for the VP Finance and is never used automatically.
+- The Top-50 tab carries `confirmed_by` and `confirmed_on`. Until both are filled, the worklist shows a banner: "Top-50 list not yet confirmed by VP Finance."
+- **No 45-day template, ever.** The 45-day "FINAL NOTICE" template is never rendered, in any lane. A Top-50 invoice past 45 days still goes to the VP Finance for that stage.
+
+**WP1.6 Config (G7, G8).**
+- `config.csv` comes from the Config tab, which she can edit. It holds:
+  - lane display names
+  - reminder days (7, 21, 45)
+  - card days (8, 30, 60, 120, 150)
+  - the top-50 buffer rank (75)
+  - the override threshold (15%)
+  - the escalation phrases
+- If a value is missing or invalid, the default in `radar/config/defaults.csv` applies and the Daily summary says so. Each config change she makes appears in the next daily update.
+- **Structural rules stay in code.** Rule order and the evidence required for each lane change only through the Radar team, with her agreement.
+- **Dates.** The as-of date defaults to the AR export date. The solved-dispute window becomes "ticket created on or after the invoice's issue date" instead of a fixed date.
+  - The test expects 10 solved disputes. If the count moves, report it.
+
+**WP1.7 Worklist columns (G9).**
+- Add the account manager, with "tell {AM} before contacting" on every lane that leads to a contact.
+- Add "other overdue invoices for this customer", so that Rosales's two invoices are worked as one.
+- Keep the stale billing contact note.
+
+**WP1.8 Cautious default, closed off.**
+- A receipt whose payer cannot be resolved, but whose amount equals an overdue invoice, sends that invoice to **Check** (new rule K3) instead of Standard.
+- Run it on the data room. If it moves any invoice out of Standard, list the invoices in the hand-over note as a deliberate change from the pitch table.
+
+**WP1.9 Housekeeping (G11).**
+- Outputs go to `radar/out/` (gitignored) or to the Drive `out/` folder.
+- Daily snapshots `worklist_YYYY-MM-DD.csv` are kept in Drive, because the override report needs them.
+
+### WP2. The AR Specialist's Google Sheet (before Monday)
+
+Built by the Account Radar team. It is fed from the same run as the web app. The AR Specialist works in the Sheet and never needs Python or the app.
+
+**Worklist tab.**
+- The engine's columns are protected: lane, rule, evidence, action, contact and countdown.
+- Her columns are open: agree or disagree, correct lane, reason, done.
+- When she sets "disagree", the Apps Script `onEdit` trigger requires a reason. It stamps her Workspace account and the date, and appends the row to Overrides.
+- Agree marks are logged too, because the override rate needs them as the denominator.
+- She marks only the rows she touches (the lighter version).
+
+**The other Collections tabs.**
+
+| Tab | Contents |
+|---|---|
+| Overrides | The audit log. Append-only from the script; she can correct a reason. |
+| Check log | `invoice_id, rule, minutes, outcome, note`. Outcome is a dropdown with `check_report.py`'s vocabulary. |
+| Time log | One line per touch: date, type (dropdown), minutes and optional invoice ID. The top-50, disputed and card flags fill themselves from the invoice ID, so she only types the minutes and the type. |
+| Config | See WP1.6. |
+| Top-50 | The VP Finance's list with confirmation cells. |
+| Monday | Baseline guess (steps × hours, must total 16, locked once saved) and the five-invoice test (she types 5 invoice IDs; lane, rule and evidence appear; she marks agree or disagree). |
+| Daily summary | Lane totals, rejected overrides, config changes, and data freshness. |
+
+**Sync.**
+- A time trigger (06:30) exports Overrides, Check log, Time log, Config and Top-50 to `from_sheet/`.
+- An "Import today's run" menu item loads `out/worklist_<date>.csv`. It refuses a file that is not from today.
+
+**Sharing.** Finance and the Radar team only. No "publish to web".
+
+**Runbook** (README tab plus `radar/RUNBOOK.md`). The morning runner:
+1. Pulls the exports.
+2. Collects the sanitised ticket file from Support's named person.
+3. Clicks "Run today's update" in the web app (or runs `python3 radar/run_daily.py`).
+4. Clicks Import in the Sheet.
+
+This takes about 15 minutes. If an input is late, the runner messages the COO.
+
+### WP3. Shadow-week reporting (needed by Wednesday of the shadow week)
+
+**`override_report.py`.** For each rule and each lane it reports:
+- rows shown during the week
+- rows she reviewed
+- disagreements
+- the disagree rate as disagreements ÷ reviewed, with the review coverage alongside
+
+Any rule above 15% is marked "rewrite". The definition, rate over *reviewed* rows, is stated on the report, because the lighter protocol means she does not review every row.
+
+**`time_model.py`.**
+- Inputs are `config/time_assumptions.csv` (steps and minutes, each marked `assumed` or `measured`) and the monthly invoice volume (`assumed` until the VP Finance supplies the QuickBooks count).
+- The output is hours per week today and with the tool, by step, with the assumed share shown.
+- Built from the pitch's stated logic, it should land near 16 → 9 hours. If it does not, we report that and do not adjust it to fit.
+- Once the time log exists, the measured minutes per touch type replace the assumptions.
+
+**`daily_update.py`.** Drafts the COO's short update in this order:
+1. What the tool got wrong (yesterday's disagreements with her reasons, and rejected overrides).
+2. What went right.
+3. Blockers.
+
+A person reads it and sends it.
+
+**`shadow_week_report.py`.** The COO's one page:
+1. **Measured hours against the 16.** Her logged minutes for the week, compared with her Monday baseline guess.
+2. **Override rate by lane**, from `override_report.py`.
+3. **How the Check cases closed**, from `check_report.py`: how many closed in a minute, how many dragged, and what the quick ones turned out to be.
+
+It ends with a projection of hours with batch approval and with auto-send, using measured minutes, as input to the COO's two separate decisions.
+
+All four reports run as scripts and are also shown at `/reports` in the web app, which is where the COO reads them.
+
+### WP4. Shared loading and identity resolution (build hours 1–2)
+
+- **`load.py`.** Reads all exports into typed records (customers, contacts, contracts, invoices, payments, AR aging, sanitised tickets, usage, NPS, leads, opportunities), with header and date checks.
+- **`identity.py`.**
+  - **Master record.** The customer list is the master.
+  - **Standard name form**, used for leads, tickets and data-fix comparisons: lower case, punctuation removed, "&" and "+" read as "and", and suffixes dropped (Group, LLP, LLC, Inc, Ltd, & Co, Partners).
+  - **Aliases.** Learned from applied payments as payer name → customer. A name that maps to more than one customer is not used. Expect about 352 variants. Aliases confirmed in the Data fix list are added to them.
+  - **Domains.** Leads and ticket senders are matched by email domain against `customers.website`. Free-mail domains such as gmail and outlook never match a customer.
+  - **Consistency checks.** Plan, seats and ARR are compared across `customers`, the current contract term and the latest usage month. Every failure becomes a Data fix row.
+- **Receipt matching stays strict.** It uses learned aliases and exact names only, never suffix stripping. The looser rule mis-assigned 4 receipts, and a wrong receipt match puts money on the wrong customer.
+- **`matcher.py` back-test.** Hide the invoice ID on all 2,559 historical bank receipts and match them again. Expected: 86.8% right invoice, 0 wrong invoice, 11.3% to Check, 2.0% unresolved payer.
+
+### WP5. Renewal radar and health (build hour 4)
+
+- **Seat use** is active users ÷ licensed seats in the latest usage month. The trend is the last 6 months.
+- **Window.** Renewals due in the next 120 days. From 31 Oct 2026 that ends on 28 Feb 2027, which matches the pitch's "by February 2027".
+- **Risk points**, weights kept in config and shown on each row:
+  - seat use under 50%: 3
+  - an open ticket: 1
+  - an overdue invoice: 1 (2 if more than 45 days overdue)
+  - latest NPS 0–6 (detractor): 2
+- **Rows are ranked** by risk points, then by ARR.
+- **Expansion flag** when active users ≥ licensed seats.
+- **Health badge** for Customer 360:
+  - **red** at 3 or more points
+  - **amber** at 1–2 points
+  - **green** at 0
+- **Health must be checked against history.** Re-run the badge on the usage three months before each of the 43 recent churns. The pitch says 39 of 43 were under 50% seat use. If the badge does not mark most of them red, it is not ready.
+- **Expected:** 30 accounts under 50% renewing by February 2027, worth $766k, and 19 expansion accounts.
+
+### WP6. Customer 360 (build hour 5)
+
+- **One row per customer** in a `customer_facts` tab: plan, ARR, renewal date, account manager, seat use for the last 6 months, open tickets (ID, redacted subject and status), unpaid and failed invoices, latest NPS, health badge, and the reason for the badge.
+- **The page** is `/customer/<id>` in the web app (section 3a). Every customer name on every other page links to it. The home page has a search box by name, domain or customer ID, and the search uses identity resolution, so "HUME" finds Hume Consulting.
+
+### WP7. Lead triage (build hour 4, then 6)
+
+- **Junk rules**, one rule per category, each with its reason shown: spam, test entries, students, vendors, competitors, repeat submissions, and existing customers (by domain).
+  - The rules are derived from the SDR's `disqualified_reason` labels on the 14,573 historical leads.
+  - **Hard constraint: no flagged lead ever has an `opportunity_id`.**
+  - **Expected:** 5,961 flagged, 100% precision against the SDR's labels, about 96% of junk caught.
+  - **If the rebuilt rules cannot reach that safely,** we keep precision and report the lower catch rate. We do not loosen the rules to hit 5,961.
+- **Existing customer.** A lead whose email domain belongs to an active customer goes to that customer's account manager, never to sales, as the playbook requires.
+- **Real prospects.** These are ranked by a fit score using `docs/icp.md` attributes. The score is checked against historical conversion, and where the ICP document and the data disagree, we follow the data and say so.
+  - **Routing:** under 200 staff to Nick or Leila; 200 and over to Owen or Grace.
+  - A size band that straddles 200 is flagged for the SDR.
+- **SDR control.** Junk is set aside and never deleted (the tool is read-only anyway). The SDR can override any flag on `/leads`. An override needs a reason, is stamped with name and date, and survives the next run. The weekly override report covers lead rules too.
+
+### WP8. Data fix list (build hour 6)
+
+**The `/fixes` page in the web app, with a CSV download, one row per fix:**
+
+| Fix type | Contents |
+|---|---|
+| Stale billing contacts | 52 contacts at 40 active customers (role contains "billing", status "left the firm…"). Suggested replacement: another active contact at the same customer, billing or admin roles first. |
+| Unknown ticket senders | Sender not in contacts, matched to the customer by domain. Expected 471 tickets. |
+| New payer names | Unresolved payers on unapplied receipts, with the suggested customer. |
+| Names that differ between systems | Leads (expected 64 customers), AR aging, tickets. |
+| Failed consistency checks | From WP4. |
+
+**Feedback loop.** When the Sales Ops Analyst confirms a payer name or company name on `/fixes`, it is written to `from_app/fix_confirmations.csv`. Identity resolution reads that file on the next run.
+- Confirmed aliases are used for leads, tickets and the 360 search straight away.
+- They are used for **receipt matching** only after a second person confirms them. A wrong alias would put money on the wrong customer.
+
+**Decision needed from the Head of Support.** Sender names and emails come from the full ticket export, which the sanitiser currently drops. We propose that the sanitiser writes a second file containing sender name, email, customer ID and ticket count, with no ticket text. This goes to the Sales Ops Analyst, who already maintains contacts. Until it is approved, this fix type is left out.
+
+### WP9. After the shadow week (only on the COO's decisions)
+
+**Stage 1, one-click batch.** Built only after the COO decides yes on batch approval.
+- An "Approve Standard lane" button stamps her name and the time on every Standard row.
+- Drafts are rendered from **approved templates only** into Gmail drafts through Apps Script (within Workspace).
+- Before building it, confirm that the Workspace admin allows the Gmail scope.
+
+**Stage 2, auto-send.** A separate COO decision. It is the second-week build named in the pitch.
+- **Scope:** courtesy reminders, 7-day Standard reminders, and the day-8 and day-30 card notes.
+- **Code guard.** An allowlist of lane and template pairs is the only route to send. Top-50, Hold, Flag, Check, VP review and every 45-day template are excluded in code and by a test.
+- **Preconditions (checked before it can be switched on):**
+  - overrides under 5% for four weeks
+  - no complaints
+  - the VP Finance has signed off the templates
+  - account managers have been told
+- The courtesy reminder needs invoices that are not yet due, which the worklist does not cover today.
+- Any monthly cost goes to the COO first.
+
+**Templates.** These live in `radar/config/templates/` with front matter: `status` (not written, draft or approved), `approved_by` and `approved_on`. Only approved templates render.
+
+| Template | Status today | Notes |
+|---|---|---|
+| Day-120 help note | Awaiting Finance approval | Text as agreed. Its last sentence is re-checked against what the VP Finance says a write-off does. |
+| Day-8 and day-30 notes | Not written | VP Finance to write. |
+| 45-day "FINAL NOTICE" | Never renders | Set to `never_render: true`. |
+
+## 5. Schedule
+
+| When | Work | Done when |
+|---|---|---|
+| Day 1 | WP1 and WP2, including the golden test. The web app shell: layout, freshness banner, profile, `/collections`. | All WP1 tests pass. The Sheet round-trips an override end to end. `/collections` shows the same rows as the Sheet. A dry run of the runbook takes under 20 minutes. |
+| Day 2 (the pitch's one-day build) | Hours 1–2 WP4; hour 3 matcher back-test; hour 4 WP5 and the WP7 rules; hours 5–7 the `/customer`, `/renewals`, `/leads`, `/fixes` and home pages; hour 8 acceptance run and demo in the web app | Section 7 passes, or each miss is written up. Every page renders on the data room. |
+| Day 3 | `/reports`, launchers, setup on the machines of the first users (VP Finance, one account manager, the SDR, the Sales Ops Analyst, the COO) | Each first user opens the app from the launcher without help |
+| Before Monday | VP Finance confirms the top-50 list and sends the invoice count. Head of Support names the sanitiser owner. Someone close to the AR Specialist checks she is comfortable. | Owners in section 9 |
+| Shadow week | WP3 reports, daily updates, WP1 rule fixes from her disagreements. The other users work from the app, and their problems go into the daily update. | The end-of-week page, read in `/reports`, goes to the COO |
+| Week 2 or later | WP9, only on the COO's decisions | |
+
+The pitch calls the whole app "a day". Two pieces of work come on top of that:
+- **Hardening the built worklist (WP1 to WP3),** which comes first because the shadow week depends on it.
+- **Day 3 setup work:** the reports page, the launchers and getting the app onto people's machines.
+
+## 6. Tests
+
+`python3 -m unittest discover radar/tests`, standard library only. It runs in under a minute on the data room.
+
+**Requirement tests** (synthetic records, no real data needed):
+- **Holds.**
+  - A how-to ticket, including "how do I cancel an invoice", gives Flag, not Hold.
+  - A ticket citing the invoice gives Hold.
+  - An escalation phrase gives Hold.
+  - A cited and then solved ticket gives Check.
+- **Categories ignored.** Shuffling ticket categories changes no lane.
+- **Card flow by day.** Days 0, 7, 8, 29, 30, 59, 60 (Growth and Core), 119, 120 and 149 each give the right action. The countdown is shown in every lane.
+- **Top-50.**
+  - Rank 50 gives person-writes, and so does rank 52.
+  - An unconfirmed list shows the banner.
+  - A missing list stops the run.
+- **The 45-day template never renders,** in any lane and at any stage.
+- **Overrides.**
+  - An override with no reason is rejected.
+  - An override survives a rerun.
+  - The original rule is recorded.
+  - "Facts changed" appears when it should.
+- **Cautious default.** Every Standard row has no receipt, ticket, top-50 or card evidence. Ambiguous receipts give Check.
+- **Sanitised input only.** The worklist, Customer 360 and the renewal radar each refuse `support/tickets.csv`.
+- **Read-only.**
+  - No module under `radar/` (except a future `send/`) imports `smtplib`, `socket`, `urllib.request` or `http.client`.
+  - Nothing writes outside `out/`.
+  - Nothing writes under the data room.
+- **Web app** (Flask test client):
+  - **Rendering.** Every page renders on the data-room run, and the pages show the same counts as the section 7 figures.
+  - **Local only.** The app binds to 127.0.0.1 only.
+  - **Limited writes.** The only POST routes are lead overrides, fix confirmations and the runner-only "Run today's update". The run button is absent without `--runner`.
+  - **Where it writes.** It writes only into `from_app/`, one file per person.
+  - **No collections overrides.** It has no route that writes a collections override.
+  - **Required fields.** A lead override or fix rejection without a reason is rejected.
+  - **Ticket text.** No page shows text from an unsanitised ticket file.
+  - **Stale data.** A run that is not from today shows the red banner.
+  - **Separation.** The engine modules run without Flask installed.
+  - **Receipt aliases.** An alias confirmed once is not used for receipt matching.
+- **Send allowlist** (once WP9 exists). Top-50, Hold, Flag, Check and VP review can never be sent.
+- **Sanitiser.** The self-test, plus the escalation regression fixture.
+
+**Golden test.** `worklist.csv` matches the frozen file, apart from the listed deliberate changes.
+
+## 7. Done means: acceptance figures
+
+`radar/tests/test_acceptance.py` checks each figure from the pitch on the data room as of 31 October 2026:
+
+| Figure | Expected | Source |
+|---|---|---|
+| Overdue invoices | 54, $633k, lanes as in the pitch table | Built; matches today |
+| Unapplied receipts | $87k matched; 5 overdue invoices ($78k) Likely paid | Built (matcher) |
+| Written disputes | 13 invoices ($306k): 3 Hold, 10 Check | Built |
+| Failed cards | 16 ($16k); 5 reach write-off within 70 days | Built |
+| Matcher back-test | 86.8% / 0 wrong / 11.3% Check / 2.0% unresolved | Re-derive (WP4) |
+| At-risk renewals | 30 accounts, $766k | Re-derive (WP5) |
+| Expansion accounts | 19 | Re-derive (WP5) |
+| Stale billing contacts | 52 contacts at 40 active customers | Re-derive (WP8) |
+| Payer name variants | 352 | Re-derive (WP4) |
+| Junk leads | 5,961 flagged, none became an opportunity | Re-derive (WP7) |
+
+A figure that cannot be reproduced with a defensible rule is reported to the COO with the number we did get. It is not forced.
+
+## 8. Requirements traceability
+
+| Requirement (PITCH.md) | Where | Verified by |
+|---|---|---|
+| "A small web app … presents five views"; "Before anyone calls a customer … they open Radar" | Section 3a (main deliverable), WP1, WP5–WP8 | Web app tests, acceptance run in the app, first users on day 3 |
+| Clean-up on loading: master record, names, 352 aliases, domain matching, consistency checks | WP4 | Alias count, consistency rows in WP8 |
+| Read-only; nothing written back; sends nothing | Ground rule 1, WP9 gate | Read-only tests |
+| No new vendor; ticket text only via the sanitiser | Ground rules 2–3, WP1.1 | Sanitised-input tests |
+| CSV exports swappable for APIs | `load.py` boundary | Code review |
+| R1 Holds on evidence; how-to never freezes; solved citation goes to Check; other open ticket is Flag; categories unused | WP1.1, WP1.2, WP1.6 | Hold tests, escalation fixture |
+| R2 Card lane, flow by day, countdown, person decides at 120, cannot stop 150, day-120 note, >$2,000 path | WP1.4, WP9 templates | Card tests; VP Finance confirmations |
+| R3 Named top-50 owned by the VP Finance; 51–75 treated the same; drafts only; 45-day template never pre-filled | WP1.5, WP9 allowlist | Top-50 and template tests |
+| R4 Lane, rule and evidence on every row; override with reason, name and date that survives; weekly report; over 15% rewritten; cautious default | WP1.3, WP1.8, WP2, WP3 | Override tests, `override_report.py` |
+| R5 Stages 0/1/2; batch and auto-send as separate decisions; cost to the COO; her rules and lane names | WP1.6, WP2, WP9 | Config tab; WP9 only built on decisions |
+| R6 Honest hours model; invoice count and time log recalibrate it; Check closure report | WP3, `check_report.py` | Shadow-week page |
+| R7 Sanitiser on every export; 160-character snippet; first export read by eye; Google Sheet with worklist, overrides and Check-log tabs | WP1.1, WP1.2, WP2 | Sanitised-input tests; Support sign-off on day 1 |
+| R8 Repeat-late outreach parked | Not built | Revisit after the time log |
+| Shadow-week protocol: five-invoice test, baseline guess, light overrides, no Python, daily updates leading with errors, end-of-week page | WP2 (Monday tab), WP3 | Monday session, daily updates |
+
+## 9. What depends on people
+
+The tool shows each missing item rather than guessing.
+
+| Needed | Owner | What the tool does without it |
+|---|---|---|
+| Top-50 list confirmed | VP Finance | Banner on every view |
+| Monthly invoice count | VP Finance | Time model marked "assumed volume" |
+| What a write-off does to the account; whether the auto write-off is a Stripe setting; approval path above $2,000; card day count anchor (WP1.4) | VP Finance | Row text "to be confirmed"; day-120 note not rendered |
+| Templates approved; day-8 and day-30 notes written | VP Finance | Nothing renders (it sends nothing in stage 0 anyway) |
+| Sanitiser runner named; daily export | Head of Support | No ticket file means no run, and the COO is told the same day |
+| Sender-list file for the Data fix list (WP8) | Head of Support | Unknown-sender fixes left out |
+| The 10 solved disputes followed up | Finance and Support | Stay in Check |
+| Time log | AR Specialist | Hours stay "assumed" |
+
+## 10. Risks
+
+- **Re-derived figures may not match the pitch.** The original analysis code is not in the repo. The mitigation is section 7's rule: report the gap, do not force it.
+- **Escalation phrases may now miss a real escalation.** A how-to Flag is visible beside the draft and nothing sends in stage 0, so a miss shows up as a disagreement in the shadow week.
+- **Disputes made by phone or through the account manager stay invisible.** Corbin Media's credit-note ticket does not cite its invoice. Her override is the remedy, and the override report shows how often it happens.
+- **Exports arriving late each morning.** The runbook takes about 15 minutes, and a late input goes to the COO the same day.
+- **The Sheet's protected ranges and Apps Script triggers depend on Workspace admin settings.** Check these on day 1.
+- **Running locally means a setup on every machine.**
+  - **Setup can stall people.** Python, Flask and Drive sync have to be installed for each person, and a non-technical user who hits a setup error may stop opening the app. Mitigation: the Radar team does each setup in person, and the launcher checks its prerequisites and says plainly what is missing.
+  - **Customer data sits on each laptop,** because synced files are stored locally. This is no wider than today's Drive access, but each install should be on a managed, encrypted laptop.
+  - **A shared internal server would remove both problems,** but it is a host. That decision goes to the COO with a cost estimate.
+
+## 11. Not in this plan
+
+These are as listed in the pitch: AI ticket answering (waits on a data processing agreement), faster lead response, a new CRM or data warehouse, repeat-late outreach, and API pulls.
