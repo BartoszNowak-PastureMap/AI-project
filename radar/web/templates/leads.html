@@ -1,60 +1,105 @@
 {% extends 'base.html' %}
 {% block title %}Leads{% endblock %}
 {% block body %}
-<h1>Lead triage</h1>
-<p class="lead">Leads from the last {{ run.config.lead_triage_days }} days, each in one lane with its reason. Junk is set aside, never deleted. Existing customers go to their account manager, never to sales. Anyone can override a lane with a reason; the override is stamped with your name and applies from the next morning run.</p>
+{% call ui.page_head('Lead triage', 'Leads from the last ' ~ run.config.lead_triage_days ~ ' days, each in one lane with its reason. Junk is set aside, never deleted. Existing customers go to their account manager, never to sales.', eyebrow='Last ' ~ run.config.lead_triage_days ~ ' days') %}
+  <button class="btn secondary sm" type="button" data-density-toggle>{{ ui.icon('rows', 's') }}Density</button>
+{% endcall %}
 
-<div class="filters">
-  <a class="chip {{ 'on' if not lane }}" href="{{ url_for('leads_view') }}">All · {{ counts.values()|sum }}</a>
-  {% for l in lanes %}<a class="chip {{ 'on' if lane == l }}" href="{{ url_for('leads_view', lane=l) }}">{{ l }} · {{ counts[l] }}</a>{% endfor %}
-  <input type="search" data-filter="ld" placeholder="Filter rows…">
+<div class="kpis">
+  {{ ui.kpi('Real prospects', counts['Real prospect'], 'routed to the account executives', 'leads', url_for('leads_view', lane='Real prospect')) }}
+  {{ ui.kpi('Existing customers', counts['Existing customer'], 'routed to their account manager', 'users', url_for('leads_view', lane='Existing customer')) }}
+  {{ ui.kpi('Junk', counts['Junk'], 'set aside, never deleted', 'x', url_for('leads_view', lane='Junk')) }}
+  {{ ui.kpi('Rule precision', '%.1f%%'|format((bt.precision or 0) * 100), 'of flagged leads were junk in history', 'check') }}
 </div>
 
-<div class="tablewrap"><table class="sortable" id="ld"><thead><tr>
-<th>Lane</th><th>Lead</th><th>Company</th><th class="num">Fit</th><th>Reason</th><th>Routed to</th><th>Override</th></tr></thead><tbody>
+<div class="toolbar">
+  <nav class="seg" aria-label="Lanes">
+    <a href="{{ url_for('leads_view') }}" {% if not lane %}aria-current="true"{% endif %}>All <span class="n">{{ counts.values()|sum }}</span></a>
+    {% for l in lanes %}<a href="{{ url_for('leads_view', lane=l) }}" {% if lane == l %}aria-current="true"{% endif %}>{{ l }} <span class="n">{{ counts[l] }}</span></a>{% endfor %}
+  </nav>
+  <span class="spacer"></span>
+  <div class="filter-input">{{ ui.icon('search', 's') }}<label class="sr-only" for="ld-filter">Filter rows</label><input id="ld-filter" type="search" data-filter="ld" placeholder="Filter rows"></div>
+</div>
+
+{% if rows %}
+<div class="table-card"><div class="table-scroll"><table class="sortable fixed" id="ld"><colgroup><col style="width:13%"><col style="width:15%"><col style="width:14%"><col style="width:6%"><col style="width:20%"><col style="width:16%"><col style="width:16%"></colgroup><thead><tr>
+<th>Lane</th><th>Lead</th><th>Company</th><th class="num">Fit</th><th>Reason</th><th>Routed to</th><th data-nosort><span class="sr-only">Actions</span></th></tr></thead><tbody>
 {% for r in rows %}{% set p = pending.get(r.lead_id) %}
 <tr id="{{ r.lead_id }}">
-  <td><b>{{ r.lane }}</b><br><small class="muted">{{ r.rule }}</small></td>
-  <td>{{ r.name }}<br><small class="muted">{{ r.email }} · {{ r.created_at }}<br>{{ r.job_title }}{% if r.source_form %} · {{ r.source_form }}{% endif %}</small>
-    {% if r.message %}<details><summary>message</summary><div class="small">{{ r.message }}</div></details>{% endif %}</td>
-  <td>{% if r.customer_id %}<a href="{{ url_for('customer', cid=r.customer_id) }}">{{ r.company }}</a>{% else %}{{ r.company }}{% endif %}<br><small class="muted">{{ r.size or 'size not given' }}</small></td>
-  <td class="num">{% if r.fit_score != '' %}{{ r.fit_score }}%{% endif %}</td>
-  <td class="small">{{ r.reason }}</td>
-  <td class="small">{{ r.routed_to }}<br><span class="muted">{{ r.route_reason }}</span></td>
-  <td class="small">
-    {% if r.override_by %}<div class="override">Overridden by {{ r.override_by }} ({{ r.override_date[:10] }}): was {{ r.original_lane }}. {{ r.override_reason }}</div>{% endif %}
-    {% if p and p.date > (r.override_date or '') %}<div class="override">Pending ({{ p.who }}): {{ p.lane }}. {{ p.reason }}</div>{% endif %}
-    <details><summary>override</summary>
-    <form class="inline" method="post" action="{{ url_for('lead_override', lead_id=r.lead_id, lane=lane) }}">
-      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
-      <select name="lane">{% for l in lanes %}<option>{{ l }}</option>{% endfor %}</select>
-      <input type="text" name="reason" placeholder="Reason (required)" required>
-      <button type="submit">Save</button>
-    </form></details>
-  </td>
+  <td><span class="pill {{ 'ok' if r.lane == 'Real prospect' else 'info' if r.lane == 'Existing customer' else '' }}">{{ r.lane }}</span><span class="sub"><span class="rule">{{ r.rule }}</span></span></td>
+  <td><div class="primary">{{ r.name }}</div><span class="sub">{{ r.job_title }}{% if r.job_title and r.created_at %} · {% endif %}{{ r.created_at[:10] }}</span></td>
+  <td>{% if r.customer_id %}<a href="{{ url_for('customer', cid=r.customer_id) }}">{{ r.company }}</a>{% else %}{{ r.company }}{% endif %}<span class="sub">{{ r.size + ' staff' if r.size else 'size not given' }}</span></td>
+  <td class="num">{% if r.fit_score != '' %}{{ r.fit_score }}%{% else %}<span class="subtle">–</span>{% endif %}</td>
+  <td><div class="clamp">{{ r.reason }}</div>
+    {% if r.override_by %}<div class="callout override">{{ ui.icon('pen', 's') }}<span>{{ r.override_by }} moved this from {{ r.original_lane }} on {{ r.override_date[:10] }}: {{ r.override_reason }}</span></div>{% endif %}
+    {% if p and p.date > (r.override_date or '') %}<div class="callout info">{{ ui.icon('clock', 's') }}<span>Pending from {{ p.who }}: {{ p.lane }}. {{ p.reason }} Applies from the next run.</span></div>{% endif %}</td>
+  <td>{{ r.routed_to }}<span class="sub">{{ r.route_reason }}</span></td>
+  <td><div class="row-actions">
+    <button class="btn ghost sm" type="button" data-detail="ld-{{ r.lead_id }}" data-title="{{ r.name }} · {{ r.company }}">Details</button>
+    <button class="btn secondary sm" type="button" data-dialog="override-dlg" data-action="{{ url_for('lead_override', lead_id=r.lead_id, lane=lane) }}"
+            data-title="Change the lane for {{ r.name }}" data-field-lane="{{ r.lane }}">{{ ui.icon('pen', 's') }}Override</button></div>
+    <template id="ld-{{ r.lead_id }}">
+      <p><span class="pill">{{ r.lane }}</span> <span class="rule">{{ r.rule }}</span></p>
+      <dl class="kv" style="margin-top:14px">
+        <dt>Email</dt><dd>{{ r.email }}</dd>
+        <dt>Job title</dt><dd>{{ r.job_title or '–' }}</dd>
+        <dt>Company</dt><dd>{{ r.company }}{% if r.size %} · {{ r.size }} staff{% endif %}</dd>
+        <dt>Created</dt><dd>{{ r.created_at }}</dd>
+        <dt>Form</dt><dd>{{ r.source_form or '–' }}</dd>
+        <dt>Fit score</dt><dd>{{ r.fit_score ~ '%' if r.fit_score != '' else '–' }}</dd>
+        <dt>Routed to</dt><dd>{{ r.routed_to }}<br><span class="muted">{{ r.route_reason }}</span></dd>
+      </dl>
+      <div class="detail-block"><h3>Reason</h3><p>{{ r.reason }}</p></div>
+      {% if r.message %}<div class="detail-block"><h3>Message</h3><p>{{ r.message }}</p></div>{% endif %}
+    </template></td>
 </tr>{% endfor %}
-</tbody></table></div>
+</tbody></table></div></div>
+{% else %}
+<div class="card">{{ ui.empty('No leads in this lane', 'Nothing arrived in this lane in the last ' ~ run.config.lead_triage_days ~ ' days.', 'check') }}</div>
+{% endif %}
 
 <h2>How the rules were checked</h2>
-<div class="grid2">
-<div class="panel">
-  <p>Tested on all {{ '{:,}'.format(bt.leads or 0) }} historical leads against the SDR's own labels.</p>
-  <ul>
-    <li><b>{{ '{:,}'.format(bt.flagged or 0) }}</b> flagged (junk or existing customer), <b>{{ '%.1f'|format((bt.precision or 0) * 100) }}%</b> of them labelled junk by the SDR (precision).</li>
-    <li><b>{{ '%.1f'|format((bt.recall or 0) * 100) }}%</b> of the {{ '{:,}'.format(bt.junk_labelled or 0) }} junk leads caught.</li>
-    <li><b>{{ bt.flagged_with_opportunity }}</b> flagged leads ever became an opportunity (must be 0).</li>
-  </ul>
-  <table><thead><tr><th>Rule</th><th class="num">Flagged</th><th class="num">Correct</th></tr></thead><tbody>
-  {% for k, v in (bt.by_rule or {}).items() %}<tr><td>{{ k }}</td><td class="num">{{ v.flagged }}</td><td class="num">{{ v.correct }}</td></tr>{% endfor %}
-  </tbody></table>
+<div class="grid two">
+  <div class="card">
+    <div class="card-head"><h3>Back-test against the SDR's labels</h3></div>
+    <p>Tested on all {{ '{:,}'.format(bt.leads or 0) }} historical leads.</p>
+    <div class="hero-facts" style="grid-template-columns:repeat(3,minmax(0,auto))">
+      <div><b>{{ '{:,}'.format(bt.flagged or 0) }}</b>flagged as junk or customer</div>
+      <div><b>{{ '%.1f'|format((bt.precision or 0) * 100) }}%</b>precision</div>
+      <div><b>{{ '%.1f'|format((bt.recall or 0) * 100) }}%</b>of {{ '{:,}'.format(bt.junk_labelled or 0) }} junk caught</div>
+    </div>
+    <p style="margin-top:14px">{% if bt.flagged_with_opportunity == 0 %}<span class="pill ok">{{ ui.icon('check', 's') }}0 flagged leads became an opportunity</span>{% else %}<span class="pill bad">{{ ui.icon('alert', 's') }}{{ bt.flagged_with_opportunity }} flagged leads became an opportunity (must be 0)</span>{% endif %}</p>
+    <table class="plain"><thead><tr><th>Rule</th><th class="num">Flagged</th><th class="num">Correct</th></tr></thead><tbody>
+    {% for k, v in (bt.by_rule or {}).items() %}<tr><td>{{ k }}</td><td class="num">{{ v.flagged }}</td><td class="num">{{ v.correct }}</td></tr>{% endfor %}
+    </tbody></table>
+  </div>
+  <div class="card">
+    <div class="card-head"><h3>Fit score by company size</h3></div>
+    <p class="small muted">The historical lead-to-opportunity rate of real prospects in the same reported size band.</p>
+    {% set maxrate = (conv.values()|map(attribute='rate')|max) if conv else 0 %}
+    <table class="plain"><thead><tr><th>Size band</th><th class="num">Leads</th><th class="num">Opps</th><th class="num">Rate</th><th data-nosort style="width:35%"><span class="sr-only">Bar</span></th></tr></thead><tbody>
+    {% for b in ['1-9','10-19','20-49','50-199','200-499','500+',''] %}{% set c = conv.get(b) %}{% if c %}<tr><td>{{ b or 'not given' }}</td><td class="num">{{ c.leads }}</td><td class="num">{{ c.opportunities }}</td><td class="num">{{ '%.1f'|format(c.rate * 100) }}%</td>
+      <td><div class="sharebar" style="height:8px;margin:6px 0 0"><span class="lane-check" style="flex:{{ c.rate }}"></span><span style="flex:{{ maxrate - c.rate }};background:transparent"></span></div></td></tr>{% endif %}{% endfor %}
+    </tbody></table>
+    <p class="small muted">The ICP document (April 2025) targets 10 to 1,000 staff. Where this table disagrees with it, for example at the small end, the fit score follows the data.</p>
+    <p class="small muted">Routing follows the playbook: under {{ run.config.lead_size_split }} staff to {{ run.config.small_account_execs }}; {{ run.config.lead_size_split }} and over to {{ run.config.large_account_execs }}. When size is not given, the SDR checks.</p>
+  </div>
 </div>
-<div class="panel">
-  <p><b>Fit score</b> is the historical lead-to-opportunity rate of real prospects in the same reported size band.</p>
-  <table><thead><tr><th>Size band</th><th class="num">Leads</th><th class="num">Opportunities</th><th class="num">Rate</th></tr></thead><tbody>
-  {% for b in ['1-9','10-19','20-49','50-199','200-499','500+',''] %}{% set c = conv.get(b) %}{% if c %}<tr><td>{{ b or 'not given' }}</td><td class="num">{{ c.leads }}</td><td class="num">{{ c.opportunities }}</td><td class="num">{{ '%.1f'|format(c.rate * 100) }}%</td></tr>{% endif %}{% endfor %}
-  </tbody></table>
-  <p class="small muted">The ICP document (April 2025) targets 10 to 1,000 staff. Where this table disagrees with it (for example at the small end), the fit score follows the data, not the document.</p>
-  <p class="small muted">Routing follows the playbook: under {{ run.config.lead_size_split }} staff to {{ run.config.small_account_execs }}; {{ run.config.lead_size_split }} and over to {{ run.config.large_account_execs }}. Size not given: the SDR checks.</p>
-</div>
-</div>
+{% endblock %}
+
+{% block dialogs %}
+<dialog class="modal" id="override-dlg" aria-labelledby="override-title">
+  <form method="post" action="">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <div class="dlg-head"><h2 id="override-title" data-title>Change the lane</h2><button class="btn ghost icon" type="button" data-close aria-label="Close">{{ ui.icon('x') }}</button></div>
+    <div class="dlg-body">
+      <label class="field">New lane
+        <select name="lane">{% for l in lanes %}<option>{{ l }}</option>{% endfor %}</select></label>
+      <label class="field"><span>Reason <span class="muted">(required)</span></span>
+        <textarea name="reason" rows="3" required placeholder="For example: a known vendor, not a buyer"></textarea></label>
+      <p class="small muted">Stamped with your name ({{ me.name }}). It applies from the next morning run.</p>
+    </div>
+    <div class="dlg-foot"><button class="btn secondary" type="button" data-close>Cancel</button><button class="btn" type="submit">Save override</button></div>
+  </form>
+</dialog>
 {% endblock %}

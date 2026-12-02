@@ -36,6 +36,8 @@ class Config(dict):
         defaults = _read(DEFAULTS)
         super().__init__(defaults)
         self.defaults = defaults
+        with open(DEFAULTS, newline='', encoding='utf-8') as f:
+            self.descriptions = {r['key'].strip(): (r.get('description') or '').strip() for r in csv.DictReader(f) if r.get('key')}
         self.notes = []          # for the Daily summary: values in use that differ from the defaults, or were refused
         if not (sheet_path and os.path.exists(sheet_path)):
             return

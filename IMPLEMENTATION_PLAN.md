@@ -28,7 +28,7 @@ This plan turns `PITCH.md` into build work. Every requirement in the pitch maps 
 | G10 | No Google Sheet, time log, time model or end-of-week report. | 5, 6, 7 |
 | G11 | Output files (`worklist.csv`, `worklist.html`) are written next to the code and are not gitignored, so customer data can be committed by mistake. | Data handling |
 
-**Status, 2 December 2026:** WP1 is built and tested. It closes G1–G9 and G11 in the worklist itself. G3 (the weekly override report) and G10 (the Sheet, time log and reports) depend on WP2 and WP3. The findings are under "WP1 findings" below.
+**Status, 2 December 2026:** WP1 is built and tested. It closes G1–G9 and G11 in the worklist itself. G3 (the weekly override report) and G10 (the Sheet, time log and reports) depend on WP2 and WP3. WP2 and WP10 are now built too (see their status notes); the remaining pieces of G3 and G10 are WP3's reports. The findings are under "WP1 findings" below.
 
 **Missing from the repo:** the analysis code behind the other "Done means" figures. That covers renewals, expansion, stale contacts, the 352 aliases, the junk-lead rules and the matcher back-test. Those figures have to be **re-derived** (section 7).
 
@@ -306,6 +306,24 @@ Built by the Account Radar team. It is fed from the same run as the web app. The
 
 This takes about 15 minutes. If an input is late, the runner messages the COO.
 
+**Status, 2 December 2026:** built and tested outside Google. The pieces:
+- `radar/sheets/collections.gs` and `appsscript.json`.
+- `radar/RUNBOOK.md`.
+- `radar/tests/test_sheet.py`, which runs the script in Node with fake Sheets and Drive services. Drive is backed by a real folder, so the test round-trips end to end: import, her marks, the 06:30 export, the real morning run, and the override shown beside the rule. That covers the day-1 check "the Sheet round-trips an override end to end".
+
+Decisions and changes from the text above:
+- **Edit trigger.** The edit trigger is installable, not a simple `onEdit`. A simple trigger runs as her and could not append to the protected Overrides tab. It records her Google account from the edit event. If Google does not reveal it, the mark is not logged and the row says why.
+- **Formula injection.** Imported text that starts with `=`, `+`, `-` or `@` is stored as text. Ticket snippets reach the evidence column, and Sheets would otherwise run them as formulas (for example `IMPORTXML` sending data out). A test covers it.
+- **Public sharing.** The Sheet refuses to import when it is shared with anyone who has the link.
+- **Seeding.** The morning run also publishes `out/config_in_use.csv` and `out/top50_in_use.csv`. They seed the Config and Top-50 tabs, but only while those tabs are empty.
+- **Monday baseline.** The baseline is exported as `from_sheet/monday_baseline.csv` for WP3's end-of-week report. The run does not read it yet.
+- **Unlogged marks.** A mark that is not yet logged, such as a disagree without a reason, makes Import ask before replacing the Worklist.
+- **Development flag.** Script property `RADAR_DEV_ALLOW_OLD_RUN` lets the Sheet import the data room's old run. Development only, and shown in the Daily summary.
+- **Still open:**
+  - Install it in a real Sheet (RUNBOOK, "The Sheet, once").
+  - Check `e.user` on the company's Workspace domain.
+  - Do a dry run of the runbook against the 20-minute target.
+
 ### WP3. Shadow-week reporting (needed by Wednesday of the shadow week)
 
 **`override_report.py`.** For each rule and each lane it reports:
@@ -473,7 +491,16 @@ The first version of the app works but looks dated: dense tables, a plain header
 - A contrast check of the token pairs passes AA.
 - The VP Finance and one account manager review screenshots before the day-3 setup, and their comments are addressed or noted.
 
+**Status, 2 December 2026:** built. Every page uses the new shell and tokens. `radar/tests/test_design.py` covers the three structural tests and the AA contrast check: 28 token pairs in each theme, the lowest at 5.1:1. Screenshots were checked in light, dark and phone width. Choices made while building:
+- **No font files.** The font stack is Inter if it is installed, then the system UI font. Icons are inline SVG in `templates/_ui.html`. Nothing is downloaded, and no licence files were needed.
+- **Collections lane chips** filter by lane key, so a lane renamed in the Config tab still filters correctly.
+- **Wide work tables** (collections, renewals, leads, fixes) use fixed column widths. Long evidence is clamped to two lines, and "Evidence" or "Details" opens the full text in the side panel.
+- **Lead overrides and fix rejections** open in a dialog with the reason field focused. Confirming a fix is one click. The collections page still has no form that writes.
+- **Open:** the screenshot review by the VP Finance and an account manager.
+
 ## 5. Schedule
+
+Day figures are non-binding estimates. Work moves to the next item as soon as one is done.
 
 | When | Work | Done when |
 |---|---|---|

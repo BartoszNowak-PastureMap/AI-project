@@ -1,34 +1,62 @@
 {% extends 'base.html' %}
 {% block title %}Data fixes{% endblock %}
 {% block body %}
-<h1>Data fix list</h1>
-<p class="lead">Records that disagree between systems, each with a suggested fix. Radar changes nothing itself: make the fix in HubSpot, QuickBooks or Zendesk, then confirm it here. Confirmed names feed identity resolution from the next run (search, leads and tickets straight away; receipt matching only once a second person has confirmed). A rejection needs a reason.</p>
+{% call ui.page_head('Data fix list', 'Records that disagree between systems, each with a suggested fix. Radar changes nothing itself: make the fix in HubSpot, QuickBooks or Zendesk, then confirm it here.', eyebrow='For Sales Ops') %}
+  <a class="btn secondary sm" href="{{ url_for('fixes_csv') }}">{{ ui.icon('download', 's') }}Download CSV</a>
+{% endcall %}
 
-<div class="filters">
-  <a class="chip {{ 'on' if not ftype }}" href="{{ url_for('fixes_view', status=status) }}">All · {{ counts.values()|sum }}</a>
-  {% for t, n in counts.most_common() %}<a class="chip {{ 'on' if ftype == t }}" href="{{ url_for('fixes_view', type=t, status=status) }}">{{ fix_labels.get(t, t) }} · {{ n }}</a>{% endfor %}
+<div class="callout info">{{ ui.icon('info', 's') }}<span>Confirmed names feed identity resolution from the next run: search, leads and tickets straight away, receipt matching only once a second person has confirmed. A rejection needs a reason.</span></div>
+
+<div class="toolbar" style="margin-top:16px">
+  <nav class="seg" aria-label="Fix type">
+    <a href="{{ url_for('fixes_view', status=status) }}" {% if not ftype %}aria-current="true"{% endif %}>All <span class="n">{{ counts.values()|sum }}</span></a>
+    {% for t, n in counts.most_common() %}<a href="{{ url_for('fixes_view', type=t, status=status) }}" {% if ftype == t %}aria-current="true"{% endif %}>{{ fix_labels.get(t, t) }} <span class="n">{{ n }}</span></a>{% endfor %}
+  </nav>
 </div>
-<div class="filters">
-  {% for s in ['', 'open', 'confirmed', 'confirmed twice', 'rejected'] %}<a class="chip {{ 'on' if status == s }}" href="{{ url_for('fixes_view', type=ftype, status=s) }}">{{ s or 'any status' }}</a>{% endfor %}
-  <input type="search" data-filter="fx" placeholder="Filter rows…">
-  <a class="btn" href="{{ url_for('fixes_csv') }}" style="margin-left:auto">Download CSV</a>
+<div class="toolbar">
+  <nav class="seg" aria-label="Status">
+    {% for s in ['', 'open', 'confirmed', 'confirmed twice', 'rejected'] %}<a href="{{ url_for('fixes_view', type=ftype, status=s) }}" {% if status == s %}aria-current="true"{% endif %}>{{ (s or 'any status')|capitalize }}</a>{% endfor %}
+  </nav>
+  <span class="spacer"></span>
+  <div class="filter-input">{{ ui.icon('search', 's') }}<label class="sr-only" for="fx-filter">Filter rows</label><input id="fx-filter" type="search" data-filter="fx" placeholder="Filter rows"></div>
 </div>
 
-<div class="tablewrap"><table class="sortable" id="fx"><thead><tr><th>Type</th><th>Customer</th><th>Problem</th><th>Suggested fix</th><th>Status</th><th>Decide</th></tr></thead><tbody>
-{% for r in rows %}<tr>
-  <td><span class="tag">{{ fix_labels.get(r.fix_type, r.fix_type) }}</span></td>
-  <td>{% if r.customer_id %}<a href="{{ url_for('customer', cid=r.customer_id) }}">{{ r.customer_name }}</a><br><small class="muted">{{ r.customer_id }}</small>{% else %}–{% endif %}</td>
-  <td class="small">{{ r.problem }}</td>
-  <td class="small">{{ r.suggestion }}</td>
-  <td class="small">{% set s = r.live_status %}<span class="tag {{ 'good' if s.startswith('confirmed') else 'bad' if s == 'rejected' else '' }}">{{ s }}</span>
-    {% if r.confirmed_by %}<br>by {{ r.confirmed_by }}{% endif %}{% if r.notes %}<br><span class="muted">{{ r.notes }}</span>{% endif %}</td>
+{% if rows %}
+<div class="table-card"><div class="table-scroll"><table class="sortable fixed" id="fx"><colgroup><col style="width:13%"><col style="width:16%"><col style="width:22%"><col style="width:22%"><col style="width:11%"><col style="width:16%"></colgroup><thead><tr><th>Type</th><th>Customer</th><th>Problem</th><th>Suggested fix</th><th>Status</th><th data-nosort><span class="sr-only">Decide</span></th></tr></thead><tbody>
+{% for r in rows %}{% set s = r.live_status %}<tr id="{{ r.fix_id }}">
+  <td><span class="pill wrap">{{ fix_labels.get(r.fix_type, r.fix_type) }}</span></td>
+  <td>{% if r.customer_id %}<div class="primary"><a href="{{ url_for('customer', cid=r.customer_id) }}">{{ r.customer_name }}</a></div><span class="sub mono">{{ r.customer_id }}</span>{% else %}<span class="subtle">–</span>{% endif %}</td>
+  <td>{{ r.problem }}</td>
+  <td>{{ r.suggestion }}</td>
+  <td><span class="pill {{ 'ok' if s.startswith('confirmed') else 'bad' if s == 'rejected' else 'warn' }}">{{ s }}</span>
+    {% if r.confirmed_by %}<span class="sub">by {{ r.confirmed_by }}</span>{% endif %}{% if r.notes %}<span class="sub">{{ r.notes }}</span>{% endif %}</td>
   <td>{% if r.fix_type != 'unknown_sender' %}
-    <form class="inline" method="post" action="{{ url_for('fix_decide') }}">
-      <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="fix_id" value="{{ r.fix_id }}">
-      <button type="submit" name="action" value="confirm" title="{{ 'Adds the name as an alias of this customer' if r.fix_type in alias_types }}">Confirm</button>
-      <input type="text" name="reason" placeholder="Reason (needed to reject)">
-      <button type="submit" name="action" value="reject" class="secondary">Reject</button>
-    </form>{% else %}<small class="muted">Awaiting Head of Support</small>{% endif %}</td>
+    <div class="row-actions">
+      <form method="post" action="{{ url_for('fix_decide') }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="fix_id" value="{{ r.fix_id }}">
+        <button class="btn sm" type="submit" name="action" value="confirm" title="{{ 'Adds the name as an alias of this customer' if r.fix_type in alias_types else 'Confirm you made this fix' }}">{{ ui.icon('check', 's') }}Confirm</button>
+      </form>
+      <button class="btn secondary sm" type="button" data-dialog="reject-dlg" data-field-fix_id="{{ r.fix_id }}" data-title="Reject: {{ fix_labels.get(r.fix_type, r.fix_type) }}{{ ' for ' ~ r.customer_name if r.customer_name }}">Reject</button>
+    </div>
+    {% else %}<span class="small muted">Awaiting Head of Support</span>{% endif %}</td>
 </tr>{% endfor %}
-</tbody></table></div>
+</tbody></table></div></div>
+{% else %}
+<div class="card">{{ ui.empty('Nothing to fix here', 'No data fix matches this type and status.', 'check') }}</div>
+{% endif %}
+{% endblock %}
+
+{% block dialogs %}
+<dialog class="modal" id="reject-dlg" aria-labelledby="reject-title">
+  <form method="post" action="{{ url_for('fix_decide') }}">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="fix_id" value="">
+    <div class="dlg-head"><h2 id="reject-title" data-title>Reject this fix</h2><button class="btn ghost icon" type="button" data-close aria-label="Close">{{ ui.icon('x') }}</button></div>
+    <div class="dlg-body">
+      <label class="field"><span>Why is the suggestion wrong? <span class="muted">(required)</span></span>
+        <textarea name="reason" rows="3" required placeholder="For example: the contact still works there"></textarea></label>
+      <p class="small muted">Stamped with your name ({{ me.name }}).</p>
+    </div>
+    <div class="dlg-foot"><button class="btn secondary" type="button" data-close>Cancel</button><button class="btn danger" type="submit" name="action" value="reject">Reject fix</button></div>
+  </form>
+</dialog>
 {% endblock %}

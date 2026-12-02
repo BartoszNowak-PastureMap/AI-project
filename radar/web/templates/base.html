@@ -1,59 +1,164 @@
-<!doctype html>
+{% import '_ui.html' as ui %}<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}Account Radar{% endblock %} · Account Radar</title>
+<script>
+  // Theme and density before first paint, so the page does not flash. Local storage only holds these two preferences.
+  (function () { try {
+    var t = localStorage.getItem('radar-theme'); if (t) document.documentElement.dataset.theme = t;
+    var d = localStorage.getItem('radar-density'); if (d) document.documentElement.dataset.density = d;
+  } catch (e) {} })();
+</script>
 <link rel="stylesheet" href="{{ url_for('static', filename='radar.css') }}">
 </head>
 <body>
-<header class="top">
-  <a class="brand" href="{{ url_for('home') }}">Account Radar</a>
-  <nav>
-    {% for ep, label in nav %}<a href="{{ url_for(ep) }}" class="{{ 'on' if request.endpoint == ep }}">{{ label }}</a>{% endfor %}
-  </nav>
-  <form class="search" action="{{ url_for('search') }}" method="get">
-    <input type="search" name="q" placeholder="Find a customer: name, domain, ID…" value="{{ request.args.get('q','') if request.endpoint == 'search' }}">
-  </form>
-  <div class="who">{% if me %}{{ me.name }} · {{ me.role }} · <a href="{{ url_for('profile') }}">change</a>{% endif %}</div>
-</header>
-<div class="banner {{ fresh.state }}">{{ fresh.text }} Read-only: Radar writes nothing to HubSpot, Stripe, QuickBooks or Zendesk, and sends nothing.</div>
-{% if top50_warning %}<div class="banner warn">Top-50 list not yet confirmed by VP Finance.</div>{% endif %}
-<main>
-  {% with msgs = get_flashed_messages(with_categories=true) %}
-    {% for cat, m in msgs %}<div class="flash {{ cat }}">{{ m }}</div>{% endfor %}
-  {% endwith %}
-  {% block body %}{% endblock %}
-</main>
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="shell">
+  <aside class="sidebar">
+    <a class="brand" href="{{ url_for('home') }}"><span class="brand-mark">{{ ui.icon('radar') }}</span>Account Radar</a>
+    <nav class="nav" aria-label="Views">
+      {% for ep, label, ic, count in nav %}
+      <a href="{{ url_for(ep) }}" {% if request.endpoint == ep %}aria-current="page"{% endif %}>{{ ui.icon(ic) }}<span class="label">{{ label }}</span>{% if count %}<span class="count">{{ count }}</span>{% endif %}</a>
+      {% endfor %}
+    </nav>
+    <div class="sidebar-foot">
+      <div class="ro">{{ ui.icon('shield', 's') }}<span>Read-only. Radar writes nothing to HubSpot, Stripe, QuickBooks or Zendesk, and sends nothing.</span></div>
+    </div>
+  </aside>
+
+  <div class="main-col">
+    <header class="topbar">
+      <form class="search" action="{{ url_for('search') }}" method="get" role="search">
+        {{ ui.icon('search', 's') }}
+        <label class="sr-only" for="global-search">Find a customer</label>
+        <input id="global-search" type="search" name="q" autocomplete="off" placeholder="Find a customer: name, payer name, domain or ID"
+               value="{{ request.args.get('q','') if request.endpoint == 'search' }}">
+        <span class="kbd" aria-hidden="true">/</span>
+      </form>
+      <div class="topbar-right">
+        <span class="pill {{ 'ok' if fresh.state == 'fresh' else 'bad' }}" data-fresh="{{ fresh.state }}" title="{{ fresh.text }}">
+          {{ ui.icon('clock', 's') }}{{ fresh.short }}</span>
+        {% if top50_warning %}<span class="pill warn" title="The VP Finance has not yet confirmed the top-50 list.">{{ ui.icon('alert', 's') }}Top-50 unconfirmed</span>{% endif %}
+        <button class="btn ghost icon" type="button" id="theme-toggle" aria-label="Switch between light and dark theme">{{ ui.icon('moon') }}</button>
+        {% if me %}<a class="user" href="{{ url_for('profile') }}" title="Change name or role"><span class="avatar" aria-hidden="true">{{ ui.initials(me.name) }}</span><span class="who">{{ me.name }}<small>{{ me.role }}</small></span></a>{% endif %}
+      </div>
+    </header>
+
+    <main id="main" tabindex="-1">
+      {% if fresh.state != 'fresh' %}
+      <div class="callout bad banner-callout" role="status">{{ ui.icon('alert', 's') }}<span>{{ fresh.text }}</span></div>
+      {% endif %}
+      {% block body %}{% endblock %}
+    </main>
+  </div>
+</div>
+
+<div class="toasts" aria-live="polite">
+{% with msgs = get_flashed_messages(with_categories=true) %}{% for cat, m in msgs %}
+  <div class="toast {{ cat }}" role="{{ 'alert' if cat == 'error' else 'status' }}" {% if cat != 'error' %}data-autoclose{% endif %}>
+    {{ ui.icon('alert' if cat == 'error' else 'check') }}<span>{{ m }}</span><button type="button" aria-label="Dismiss">×</button></div>
+{% endfor %}{% endwith %}
+</div>
+
+<dialog class="drawer" id="drawer" aria-labelledby="drawer-title">
+  <div class="dlg-head"><h2 id="drawer-title">Details</h2><button class="btn ghost icon" type="button" data-close aria-label="Close">{{ ui.icon('x') }}</button></div>
+  <div class="dlg-body" id="drawer-body"></div>
+</dialog>
+{% block dialogs %}{% endblock %}
+
 <script>
-// Small inline helpers: sortable columns and a text filter. No build step, no CDN; works offline.
-document.querySelectorAll('table.sortable').forEach(function (table) {
-  table.querySelectorAll('th').forEach(function (th, i) {
-    th.classList.add('sortable');
-    th.addEventListener('click', function () {
-      var body = table.tBodies[0], rows = Array.from(body.rows), asc = th.dataset.dir !== 'asc';
-      table.querySelectorAll('th').forEach(function (h) { delete h.dataset.dir; });
-      th.dataset.dir = asc ? 'asc' : 'desc';
-      var val = function (r) {
-        var c = r.cells[i]; if (!c) return '';
-        var v = c.dataset.sort !== undefined ? c.dataset.sort : c.innerText.trim();
-        var n = parseFloat(String(v).replace(/[$,%]/g, ''));
-        return isNaN(n) ? String(v).toLowerCase() : n;
-      };
-      rows.sort(function (a, b) { var x = val(a), y = val(b); return (x > y ? 1 : x < y ? -1 : 0) * (asc ? 1 : -1); });
-      rows.forEach(function (r) { body.appendChild(r); });
+(function () {
+  var root = document.documentElement;
+  function store(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+
+  // Theme toggle: light <-> dark, remembered on this computer.
+  var tb = document.getElementById('theme-toggle');
+  function isDark() { return root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches; }
+  if (tb) tb.addEventListener('click', function () { root.dataset.theme = isDark() ? 'light' : 'dark'; store('radar-theme', root.dataset.theme); });
+
+  // Density toggle on tables.
+  document.querySelectorAll('[data-density-toggle]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      root.dataset.density = root.dataset.density === 'compact' ? 'comfortable' : 'compact';
+      store('radar-density', root.dataset.density);
     });
   });
-});
-document.querySelectorAll('input[data-filter]').forEach(function (inp) {
-  var table = document.getElementById(inp.dataset.filter);
-  inp.addEventListener('input', function () {
-    var q = inp.value.toLowerCase();
-    Array.from(table.tBodies[0].rows).forEach(function (r) {
-      r.style.display = r.innerText.toLowerCase().indexOf(q) === -1 ? 'none' : '';
+
+  // "/" or Ctrl/Cmd+K focuses the customer search.
+  document.addEventListener('keydown', function (e) {
+    var t = e.target.tagName;
+    if ((e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(t)) || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k')) {
+      e.preventDefault(); document.getElementById('global-search').focus();
+    }
+  });
+
+  // Toasts: dismiss, and close the friendly ones by themselves.
+  document.querySelectorAll('.toast').forEach(function (t) {
+    t.querySelector('button').addEventListener('click', function () { t.remove(); });
+    if (t.hasAttribute('data-autoclose')) setTimeout(function () { t.remove(); }, 7000);
+  });
+
+  // Sortable tables.
+  document.querySelectorAll('table.sortable').forEach(function (table) {
+    table.querySelectorAll('thead th').forEach(function (th, i) {
+      if (th.hasAttribute('data-nosort')) return;
+      th.classList.add('sortable'); th.tabIndex = 0;
+      function sort() {
+        var body = table.tBodies[0], rows = Array.from(body.rows), asc = th.dataset.dir !== 'asc';
+        table.querySelectorAll('th').forEach(function (h) { delete h.dataset.dir; h.removeAttribute('aria-sort'); });
+        th.dataset.dir = asc ? 'asc' : 'desc'; th.setAttribute('aria-sort', asc ? 'ascending' : 'descending');
+        function val(r) {
+          var c = r.cells[i]; if (!c) return '';
+          var v = c.dataset.sort !== undefined ? c.dataset.sort : c.innerText.trim();
+          var n = parseFloat(String(v).replace(/[$,%]/g, ''));
+          return isNaN(n) ? String(v).toLowerCase() : n;
+        }
+        rows.sort(function (a, b) { var x = val(a), y = val(b); return (x > y ? 1 : x < y ? -1 : 0) * (asc ? 1 : -1); });
+        rows.forEach(function (r) { body.appendChild(r); });
+      }
+      th.addEventListener('click', sort);
+      th.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sort(); } });
     });
   });
-});
+
+  // Text filter on a table.
+  document.querySelectorAll('input[data-filter]').forEach(function (inp) {
+    var table = document.getElementById(inp.dataset.filter);
+    inp.addEventListener('input', function () {
+      var q = inp.value.toLowerCase();
+      Array.from(table.tBodies[0].rows).forEach(function (r) { r.hidden = r.innerText.toLowerCase().indexOf(q) === -1; });
+    });
+  });
+
+  // Side panel: a row's full evidence lives in a <template>; "View" opens it in the drawer.
+  var drawer = document.getElementById('drawer');
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-detail]');
+    if (b) {
+      var tpl = document.getElementById(b.dataset.detail);
+      document.getElementById('drawer-title').textContent = b.dataset.title || 'Details';
+      var body = document.getElementById('drawer-body'); body.innerHTML = ''; body.appendChild(tpl.content.cloneNode(true));
+      drawer.showModal();
+    }
+    // Dialog forms: set the target and title from the button, then focus the reason.
+    var o = e.target.closest('[data-dialog]');
+    if (o) {
+      var dlg = document.getElementById(o.dataset.dialog), form = dlg.querySelector('form');
+      if (o.dataset.action) form.action = o.dataset.action;
+      Object.keys(o.dataset).forEach(function (k) {
+        if (k.indexOf('field') === 0) { var f = form.elements[k.slice(5).toLowerCase()]; if (f) f.value = o.dataset[k]; }
+      });
+      var t = dlg.querySelector('[data-title]'); if (t) t.textContent = o.dataset.title || t.textContent;
+      dlg.showModal(); var r = form.querySelector('[autofocus], textarea, input[type=text]'); if (r) r.focus();
+    }
+    if (e.target.closest('[data-close]')) e.target.closest('dialog').close();
+  });
+  document.querySelectorAll('dialog').forEach(function (d) {
+    d.addEventListener('click', function (e) { if (e.target === d) d.close(); });   // click outside closes
+  });
+})();
 </script>
 </body>
 </html>

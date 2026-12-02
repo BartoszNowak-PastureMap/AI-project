@@ -28,8 +28,6 @@ RADAR = os.path.dirname(HERE)
 
 # Collections lanes are keyed by a stable key; the display name comes from the run (she can rename lanes).
 LANE_ORDER = ['paid', 'hold', 'top50', 'card', 'flag', 'check', 'vp', 'standard', 'wait']
-LANE_CLASS = {'paid': 'paid', 'hold': 'hold', 'top50': 'top', 'card': 'card', 'flag': 'flag', 'check': 'check',
-              'vp': 'vp', 'standard': 'std', 'wait': 'wait'}
 LEAD_LANES = ['Real prospect', 'Existing customer', 'Junk']
 FIX_LABELS = {'stale_contact': 'Stale billing contact', 'payer_name': 'New payer name', 'name_lead': 'Name differs: leads',
               'name_ar': 'Name differs: AR aging', 'name_ticket': 'Name differs: tickets',
@@ -90,8 +88,10 @@ def pct(x):
         return '–'
 
 
-def sparkline(trend, w=140, h=32):
-    """'2026-05:0.5;2026-06:0.6' -> SVG points and labels (inline SVG, no JavaScript)."""
+def seat_chart(trend, w=560, h=170, pad_l=42, pad_b=22, pad_t=10):
+    """'2026-05:0.5;2026-06:0.6' -> coordinates for an inline SVG line chart of seat use (no JavaScript).
+
+    The y axis runs from 0 to at least 120% so the 100% and 50% lines always show."""
     pts = []
     for part in (trend or '').split(';'):
         if ':' in part:
@@ -101,10 +101,30 @@ def sparkline(trend, w=140, h=32):
     if not pts:
         return None
     top = max(1.2, max(v for _, v in pts))
-    step = w / max(1, len(pts) - 1)
-    coords = [(round(i * step, 1), round(h - (v / top) * h, 1)) for i, (_, v) in enumerate(pts)]
-    return dict(points=' '.join(f'{x},{y}' for x, y in coords), w=w, h=h, half_y=round(h - 0.5 / top * h, 1),
-                last=coords[-1], labels=pts)
+    iw, ih = w - pad_l - 8, h - pad_b - pad_t
+    step = iw / max(1, len(pts) - 1)
+
+    def y(v):
+        return round(pad_t + ih - (v / top) * ih, 1)
+
+    coords = [(round(pad_l + i * step, 1), y(v)) for i, (_, v) in enumerate(pts)]
+    line = ' '.join(f'{x},{yy}' for x, yy in coords)
+    base = pad_t + ih
+    area = f'{coords[0][0]},{base} {line} {coords[-1][0]},{base}'
+    months = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split()
+    xlabels = [(x, months[int(m[5:7]) - 1] + ("’" + m[2:4] if m[5:7] == '01' or i == 0 else ''))
+               for i, ((m, _), (x, _)) in enumerate(zip(pts, coords))]
+    grid = [(y(g), f'{int(g * 100)}%') for g in (0, 0.5, 1.0) if g <= top]
+    return dict(w=w, h=h, line=line, area=area, pts=[(x, yy, m, v) for (x, yy), (m, v) in zip(coords, pts)],
+                grid=grid, half_y=y(0.5), x0=pad_l, x1=w - 8, xlabels=xlabels, label_y=h - 4, labels=pts)
+
+
+def ring(value, r=38):
+    """Stroke-dash values for a progress ring (value 0..1, clipped)."""
+    import math
+    c = 2 * math.pi * r
+    v = max(0.0, min(1.0, float(value or 0)))
+    return dict(r=r, c=round(c, 1), dash=round(c * v, 1))
 
 
 def create_app(home, runner=False, data_dir=None, dev=False, profile_path=None, today=None):
@@ -135,7 +155,7 @@ def create_app(home, runner=False, data_dir=None, dev=False, profile_path=None, 
     def freshness():
         run = store.run()
         if not run:
-            return dict(state='none', text='No run found in the out/ folder yet.')
+            return dict(state='none', text='No run found in the out/ folder yet.', short='No data yet')
         stale = run['as_of'] != today_fn().isoformat()
         text = f'Data as of {dt.date.fromisoformat(run["as_of"]):%d %b %Y}, run {run["run_at"].replace("T", " ")}'
         if run.get('runner') and run['runner'] != 'unknown':
@@ -145,7 +165,9 @@ def create_app(home, runner=False, data_dir=None, dev=False, profile_path=None, 
                      f'{" (" + run["runner"] + ")" if run.get("runner") not in (None, "", "unknown") else ""}.')
         if run.get('dev'):
             text += ' Development run on the data room.'
-        return dict(state='stale' if stale else 'fresh', text=text)
+        as_of = dt.date.fromisoformat(run['as_of'])
+        short = f'Data as of {as_of:%d %b %Y}' + ('' if not stale else ' · not today')
+        return dict(state='stale' if stale else 'fresh', text=text, short=short)
 
     def append_row(prefix, row):
         """One file per writer: <from_app>/<prefix>_<name>.csv, append-only."""
@@ -177,14 +199,27 @@ def create_app(home, runner=False, data_dir=None, dev=False, profile_path=None, 
         p = me()
         return p['name'], p['role'], dt.datetime.now().isoformat(timespec='minutes')
 
+    def nav_items(run):
+        """(endpoint, label, icon, count) for the sidebar; counts are what waits for someone today."""
+        if not run:
+            counts = {}
+        else:
+            counts = dict(
+                collections_view=len(store.csv('worklist.csv')),
+                renewals_view=sum(1 for r in store.csv('renewals.csv') if r['health'] == 'red'),
+                leads_view=sum(1 for r in store.csv('leads.csv') if r['lane'] == 'Real prospect'),
+                fixes_view=sum(1 for r in store.csv('fixes.csv') if r['status'] == 'open' and r['fix_type'] != 'unknown_sender'))
+        items = [('home', 'Home', 'home'), ('collections_view', 'Collections', 'collections'),
+                 ('renewals_view', 'Renewals', 'renewals'), ('leads_view', 'Leads', 'leads'),
+                 ('fixes_view', 'Data fixes', 'fixes'), ('reports_view', 'Reports', 'reports')]
+        return [(ep, label, ic, counts.get(ep, '')) for ep, label, ic in items]
+
     @app.context_processor
     def inject():
         run = store.run() or {}
         return dict(me=me(), fresh=freshness(), run=run, runner_mode=runner, csrf_token=csrf_token,
-                    nav=[('home', 'Home'), ('collections_view', 'Collections'), ('renewals_view', 'Renewals'),
-                         ('leads_view', 'Leads'), ('fixes_view', 'Data fixes'), ('reports_view', 'Reports')],
-                    top50_warning=run.get('top50') and not run['top50'].get('confirmed'),
-                    lane_class=LANE_CLASS, fix_labels=FIX_LABELS)
+                    nav=nav_items(run),
+                    top50_warning=run.get('top50') and not run['top50'].get('confirmed'), fix_labels=FIX_LABELS)
 
     @app.before_request
     def require_profile_and_run():
@@ -272,7 +307,8 @@ def create_app(home, runner=False, data_dir=None, dev=False, profile_path=None, 
         leads = [l for l in store.csv('leads.csv') if l['customer_id'] == cid]
         fixes = [x for x in store.csv('fixes.csv') if x['customer_id'] == cid]
         renewal = next((r for r in store.csv('renewals.csv') if r['customer_id'] == cid), None)
-        return render_template('customer.html', f=f, spark=sparkline(f['seat_trend']), tickets=tickets,
+        return render_template('customer.html', f=f, spark=seat_chart(f['seat_trend']),
+                               ring=ring(f['seat_use'] if f['seat_use'] != '' else 0), tickets=tickets,
                                invoices=invoices, wl=wl, leads=leads, fixes=fixes, renewal=renewal,
                                reasons=[r for r in f['health_reasons'].split('; ') if r])
 

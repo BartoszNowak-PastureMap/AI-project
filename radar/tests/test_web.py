@@ -47,11 +47,12 @@ class Pages(unittest.TestCase):
             self.assertEqual(r.status_code, 200, url)
 
     def test_pages_show_the_run_figures(self):
-        self.assertIn('54 overdue invoices, $633,245', self.c.get('/collections').get_data(as_text=True))
+        self.assertIn('54 overdue invoices worth $633,245', self.c.get('/collections').get_data(as_text=True))
         ren = self.c.get('/renewals').get_data(as_text=True)
-        self.assertIn('<b>30</b> of them use fewer than half', ren)
-        self.assertIn('$765,720', ren)
-        self.assertIn('Expansion: every seat in use · 19', ren)
+        self.assertRegex(ren, r'Under half their seats</div>\s*<div class="value">30</div>')
+        self.assertIn('$765,720 ARR at stake', ren)
+        self.assertRegex(ren, r'Expansion: every seat in use <span class="n">19</span>')
+        self.assertIn('true of <b>', ren)   # the churn back-test sentence is filled from the run
 
     def test_search_resolves_payer_alias(self):
         r = self.c.get('/search?q=HUME')
@@ -61,10 +62,12 @@ class Pages(unittest.TestCase):
     def test_stale_run_shows_red_banner(self):
         c = make_app(today=lambda: dt.date(2026, 12, 2)).test_client()
         html = c.get('/').get_data(as_text=True)
-        self.assertIn('class="banner stale"', html)
+        self.assertIn('data-fresh="stale"', html)
+        self.assertIn('callout bad banner-callout', html)
         self.assertIn('not today', html)
         fresh = self.c.get('/').get_data(as_text=True)
-        self.assertIn('class="banner fresh"', fresh)
+        self.assertIn('data-fresh="fresh"', fresh)
+        self.assertNotIn('banner-callout', fresh)
 
     def test_no_unsanitised_ticket_text(self):
         html = self.c.get('/customer/C1264').get_data(as_text=True)

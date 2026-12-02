@@ -1,0 +1,67 @@
+# Account Radar runbook
+
+For the morning runner and the Radar team. The AR Specialist only needs the README tab in her Sheet.
+
+## Every morning (about 15 minutes)
+
+1. **Pull the exports** from QuickBooks, HubSpot, Stripe, Zendesk and the product admin panel into today's export folder, in the data-room layout.
+2. **Collect the sanitised ticket file** from Support's named person. Put it in `Account Radar/in/tickets_sanitised.csv`. Never use the raw Zendesk export: the run refuses it.
+3. **Run today's update.** Either click "Run today's update" in the web app started with `--runner`, or run:
+   ```bash
+   python3 radar/run_daily.py --data <today's export folder> --runner "<your name>"
+   ```
+   The run reads yesterday's Sheet export from `from_sheet/` and everyone's web-app decisions from `from_app/`, then publishes to `out/`.
+4. **Import in the Sheet.** Open the Collections Sheet and click Account Radar > Import today's run. Then check the Daily summary tab for:
+   - overrides that were not applied
+   - config changes
+   - warnings
+
+**If an input is late or the run stops,** nothing is published, and the Sheet keeps refusing to import an old run. Message the COO the same day with what is missing.
+
+| Message | What to do |
+|---|---|
+| `RUN STOPPED: Exports are as of …, not today` | The exports are stale. Pull them again, or tell the COO. |
+| `RUN STOPPED: … not sanitiser output` | You were given the raw ticket export. Ask Support for the sanitised file. |
+| `RUN STOPPED: the top-50 list is missing` | The Top-50 tab has not been exported yet. Click Export to Radar now in the Sheet, then run again. |
+| Sheet: "Import refused … not today" | Run step 3 first. The Sheet only imports today's run. |
+| Sheet: "shared with anyone who has the link" | Change the Sheet's sharing to named people only, then import again. |
+| Daily summary lists "Overrides not applied" | Ask the AR Specialist to fix those rows in the Overrides tab, for example by adding a missing reason. |
+
+## The Sheet, once (Radar team)
+
+1. **Create the Sheet.**
+   - Create a Google Sheet called "Account Radar: Collections" in the Finance shared drive.
+   - Share it with named people in Finance and the Radar team only. Never "anyone with the link", and never "publish to web".
+2. **Add the script.**
+   - Go to Extensions > Apps Script.
+   - Replace `Code.gs` with the contents of `radar/sheets/collections.gs`.
+   - Turn on "Show appsscript.json" in Project Settings, and paste `radar/sheets/appsscript.json`.
+   - Set `timeZone` to the company's time zone. "Today" and the 06:30 export use it.
+3. **Run setUp.** Reload the Sheet and click Account Radar > Set up tabs and triggers.
+   - Paste the Drive folder ID of the shared "Account Radar" folder (the part of its URL after `/folders/`).
+   - Authorise the script.
+   - It creates the tabs and installs two triggers:
+     - the edit trigger that logs her marks
+     - the daily 06:30 export to `from_sheet/`
+   - The triggers run with the rights of whoever ran setUp. Run it from a Radar team account that stays in the company.
+4. **Seed the Config and Top-50 tabs.** Run one import. The Config and Top-50 tabs are filled from `out/config_in_use.csv` and `out/top50_in_use.csv`, but only while they are empty.
+   - The VP Finance confirms the top-50 list by filling `confirmed_by` and `confirmed_on`.
+5. **Check the protections.** In Data > Protect sheets and ranges:
+   - The Worklist's engine columns and the Overrides tab (all but the reason column) should list only the Radar team as editors.
+   - The AR Specialist edits only her own columns.
+
+**Who stamps a mark.** The edit trigger records the Google account of the person who edited the cell. If Google does not reveal it (for example, an account outside the company's Workspace), the mark is not logged, and the Logged column says why.
+
+**Development only.** The script property `RADAR_DEV_ALLOW_OLD_RUN = yes` lets the Sheet import the data room's 31 October run. The Daily summary then shows a DEVELOPMENT line. Never set it in the production Sheet.
+
+## What moves where
+
+| From | To | When | Written by |
+|---|---|---|---|
+| Today's exports and `in/tickets_sanitised.csv` | `out/` (worklist, views, `run.json`, `worklist_<date>.csv`, config and top-50 seeds) | Step 3 | The morning run (one writer) |
+| `out/worklist_<date>.csv` | Sheet: Worklist and Daily summary | Step 4 | Import today's run |
+| Sheet: her marks | Sheet: Overrides tab | As she edits | Edit trigger |
+| Sheet: Overrides, Check log, Time log, Config, Top-50, Monday baseline | `from_sheet/*.csv` | 06:30 daily, or Export to Radar now | The Sheet |
+| `from_sheet/`, `from_app/` | The next morning's run | Step 3 | |
+
+Marks made after the 06:30 export reach the run a day later, unless someone clicks Export to Radar now before step 3. On busy days, export just before running.

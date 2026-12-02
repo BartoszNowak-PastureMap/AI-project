@@ -1,83 +1,118 @@
 {% extends 'base.html' %}
 {% block title %}Reports{% endblock %}
 {% block body %}
-<h1>Shadow week and rules</h1>
-<p class="lead">For the COO, the VP Finance and the Radar team. Every figure here comes from this run's scripts and inputs. Where a figure disagrees with the pitch, the difference is shown, not tuned away.</p>
+{{ ui.page_head('Shadow week and rules', 'For the COO, the VP Finance and the Radar team. Every figure comes from this run\'s scripts and inputs. Where a figure disagrees with the pitch, the difference is shown, not tuned away.', eyebrow='Reports') }}
 
-<h2>1. Acceptance figures: pitch against this run</h2>
-<div class="tablewrap"><table><thead><tr><th>Figure</th><th>Pitch</th><th>This run</th><th>Match</th><th>Note</th></tr></thead><tbody>
-{% for a in run.acceptance or [] %}<tr><td>{{ a.figure }}</td><td>{{ a.expected }}</td><td>{{ a.got }}</td><td>{% if a.ok %}<span class="ok-yes">yes</span>{% else %}<span class="ok-no">differs</span>{% endif %}</td><td class="small">{{ a.note or '' }}</td></tr>{% endfor %}
-</tbody></table></div>
+{% set acc = run.acceptance or [] %}
+{% set matched = acc|selectattr('ok')|list|length %}
+<nav class="section-nav" aria-label="Sections">
+  <a href="#acceptance">Acceptance <span class="n">{{ matched }}/{{ acc|length }}</span></a>
+  <a href="#daily">Daily update</a>
+  <a href="#overrides">Overrides</a>
+  <a href="#check">Check cases</a>
+  <a href="#hours">Hours</a>
+  <a href="#models">Model checks</a>
+  <a href="#templates">Templates</a>
+  <a href="#open">Open items</a>
+</nav>
 
-<h2>2. Daily update to the COO (draft)</h2>
-<div class="panel">
-  <p class="small muted">A person reads this, edits it and sends it. Radar sends nothing.</p>
-  {% set du = run.daily_update or {} %}
-  <p><b>What the tool got wrong</b></p><ul>{% for x in du.wrong or [] %}<li>{{ x }}</li>{% endfor %}</ul>
-  <p><b>What went right</b></p><ul>{% for x in du.right or [] %}<li>{{ x }}</li>{% endfor %}</ul>
-  <p><b>Blockers</b></p><ul>{% for x in du.blockers or [] %}<li>{{ x }}</li>{% endfor %}</ul>
+<h2 class="anchor" id="acceptance">Acceptance figures: pitch against this run</h2>
+<div class="table-card static"><div class="table-scroll"><table class="fixed"><colgroup><col style="width:16%"><col style="width:22%"><col style="width:22%"><col style="width:10%"><col style="width:30%"></colgroup><thead><tr><th>Figure</th><th>Pitch</th><th>This run</th><th>Match</th><th>Note</th></tr></thead><tbody>
+{% for a in acc %}<tr><td>{{ a.figure }}</td><td>{{ a.expected }}</td><td><b>{{ a.got }}</b></td>
+  <td>{% if a.ok %}<span class="pill ok">{{ ui.icon('check', 's') }}matches</span>{% else %}<span class="pill warn">{{ ui.icon('alert', 's') }}differs</span>{% endif %}</td><td class="small">{{ a.note or '' }}</td></tr>{% endfor %}
+</tbody></table></div></div>
+
+<h2 class="anchor" id="daily">Daily update to the COO <span class="pill">draft</span></h2>
+{% set du = run.daily_update or {} %}
+<div class="grid three">
+  <div class="card"><div class="card-head">{{ ui.icon('alert', 's') }}<h3>What the tool got wrong</h3></div>
+    {% if du.wrong %}<ul class="reason-list">{% for x in du.wrong %}<li><span class="dot health-red"></span><span>{{ x }}</span></li>{% endfor %}</ul>{% else %}<p class="muted small">Nothing recorded.</p>{% endif %}</div>
+  <div class="card"><div class="card-head">{{ ui.icon('check', 's') }}<h3>What went right</h3></div>
+    {% if du.right %}<ul class="reason-list">{% for x in du.right %}<li><span class="dot health-green"></span><span>{{ x }}</span></li>{% endfor %}</ul>{% else %}<p class="muted small">Nothing recorded.</p>{% endif %}</div>
+  <div class="card"><div class="card-head">{{ ui.icon('clock', 's') }}<h3>Blockers</h3></div>
+    {% if du.blockers %}<ul class="reason-list">{% for x in du.blockers %}<li><span class="dot health-amber"></span><span>{{ x }}</span></li>{% endfor %}</ul>{% else %}<p class="muted small">None.</p>{% endif %}</div>
 </div>
+<p class="small muted">A person reads this, edits it and sends it. Radar sends nothing.</p>
 
-<h2>3. Overrides by rule and lane</h2>
-<p class="small muted">Disagree rate = disagreements ÷ rows she reviewed. Under the lighter protocol she marks only the rows she touches, so review coverage is shown alongside. A rule above {{ ((run.config.override_rewrite_threshold|float) * 100)|round|int if run.config else 15 }}% is rewritten.</p>
-<div class="tablewrap"><table class="sortable"><thead><tr><th>Lane</th><th>Rule</th><th class="num">Shown</th><th class="num">Reviewed</th><th class="num">Coverage</th><th class="num">Disagreed</th><th class="num">Rate</th><th></th></tr></thead><tbody>
-{% for r in run.override_summary or [] %}<tr><td><span class="lane {{ lane_class.get(r.lane_key,'') }}">{{ r.lane }}</span></td><td>{{ r.rule }}</td><td class="num">{{ r.shown }}</td><td class="num">{{ r.reviewed }}</td><td class="num">{{ r.coverage|pct }}</td><td class="num">{{ r.disagreed }}</td><td class="num">{{ r.rate|pct if r.rate is not none else '–' }}</td><td>{% if r.rewrite %}<span class="tag bad">rewrite</span>{% endif %}</td></tr>{% endfor %}
-</tbody></table></div>
+<h2 class="anchor" id="overrides">Overrides by rule and lane</h2>
+<p class="small muted">Disagree rate is disagreements divided by the rows she reviewed. Under the lighter protocol she marks only the rows she touches, so review coverage is shown alongside. A rule above {{ ((run.config.override_rewrite_threshold|float) * 100)|round|int if run.config else 15 }}% is rewritten.</p>
+<div class="table-card static"><div class="table-scroll"><table class="sortable"><thead><tr><th>Lane</th><th>Rule</th><th class="num">Shown</th><th class="num">Reviewed</th><th class="num">Coverage</th><th class="num">Disagreed</th><th class="num">Rate</th><th data-nosort><span class="sr-only">Verdict</span></th></tr></thead><tbody>
+{% for r in run.override_summary or [] %}<tr><td>{{ ui.lane(r.lane_key, r.lane) }}</td><td><span class="rule">{{ r.rule }}</span></td><td class="num">{{ r.shown }}</td><td class="num">{{ r.reviewed }}</td><td class="num">{{ r.coverage|pct }}</td><td class="num">{{ r.disagreed }}</td><td class="num">{{ r.rate|pct if r.rate is not none else '–' }}</td><td>{% if r.rewrite %}<span class="pill bad">rewrite</span>{% endif %}</td></tr>{% endfor %}
+</tbody></table></div></div>
 
-<h2>4. How the Check cases closed</h2>
+<h2 class="anchor" id="check">How the Check cases closed</h2>
 {% set cs = run.check_summary or {} %}
 {% if cs.logged %}
-<div class="cards">
-  <div class="card"><div class="n">{{ cs.logged }}</div><div class="l">Check cases logged ({{ cs.open }} without minutes)</div></div>
-  <div class="card"><div class="n">{{ cs.buckets.get('closed in <=1 min', 0) }}</div><div class="l">closed in a minute or less</div></div>
-  <div class="card"><div class="n">{{ cs.buckets.get('took 2-10 min', 0) }}</div><div class="l">took 2–10 minutes</div></div>
-  <div class="card"><div class="n">{{ cs.buckets.get('dragged (>10 min)', 0) }}</div><div class="l">dragged (over 10 minutes)</div></div>
+<div class="kpis">
+  {{ ui.kpi('Check cases logged', cs.logged, cs.open ~ ' without minutes', 'rows') }}
+  {{ ui.kpi('Closed in a minute', cs.buckets.get('closed in <=1 min', 0), 'or less', 'check') }}
+  {{ ui.kpi('Took 2–10 minutes', cs.buckets.get('took 2-10 min', 0), '', 'clock') }}
+  {{ ui.kpi('Dragged', cs.buckets.get('dragged (>10 min)', 0), 'over 10 minutes', 'alert', tone='bad' if cs.buckets.get('dragged (>10 min)', 0) else '') }}
 </div>
-<table><thead><tr><th>Outcome</th><th class="num">≤1 min</th><th class="num">2–10 min</th><th class="num">&gt;10 min</th></tr></thead><tbody>
+<div class="table-card static"><div class="table-scroll"><table><thead><tr><th>Outcome</th><th class="num">≤1 min</th><th class="num">2–10 min</th><th class="num">&gt;10 min</th></tr></thead><tbody>
 {% for o, c in cs.outcomes.items() %}<tr><td>{{ o }}</td><td class="num">{{ c.get('closed in <=1 min', 0) }}</td><td class="num">{{ c.get('took 2-10 min', 0) }}</td><td class="num">{{ c.get('dragged (>10 min)', 0) }}</td></tr>{% endfor %}
-</tbody></table>
-<p class="small">{{ cs.quick_no_issue }} cases closed in a minute as “no issue – chased”: only these could move to Standard under a stricter rule.</p>
-{% else %}<p class="muted">No Check cases logged yet. The AR Specialist fills the Check log tab in the Sheet during the shadow week.</p>{% endif %}
+</tbody></table></div></div>
+<p class="small">{{ cs.quick_no_issue }} cases closed in a minute as “no issue, chased”. Only these could move to Standard under a stricter rule.</p>
+{% else %}
+<div class="card">{{ ui.empty('No Check cases logged yet', 'The AR Specialist fills the Check log tab in the Sheet during the shadow week.', 'rows') }}</div>
+{% endif %}
 
-<h2>5. Hours: measured against the 16</h2>
+<h2 class="anchor" id="hours">Hours: measured against the 16</h2>
 {% set ts = run.time_summary or {} %}
-<div class="panel">
-  <p>FIN-1 takes about <b>{{ ts.baseline_hours }} hours a week</b> today (docs/processes.md). The pitch commits to about half; that figure rests on <span class="assumed">assumed</span> minutes per step until her time log replaces them.</p>
+<div class="card">
+  <div class="hero-facts" style="margin-top:0">
+    <div><b>{{ ts.baseline_hours }} h</b>a week on FIN-1 today</div>
+    <div><b>{{ ('%.1f h'|format(ts.minutes / 60)) if ts.entries else '–' }}</b>logged so far</div>
+    <div><b>{{ ts.ledger_invoices_per_month }}</b>invoices a month (ledger)</div>
+    <div><b>{{ ts.process_doc_invoices_per_month }}</b>a month (process doc)</div>
+  </div>
+  <p style="margin-top:14px">The pitch commits to about half the hours. That figure rests on <span class="pill warn">assumed</span> minutes per step until the time log replaces them.</p>
   {% if ts.entries %}
-    <p>Time log so far: <b>{{ '%.1f'|format(ts.minutes / 60) }} hours</b> over {{ ts.days|length }} day(s), {{ ts.entries }} entries.</p>
-    <table><thead><tr><th>Type</th><th class="num">Minutes</th></tr></thead><tbody>{% for t, m in ts.by_type.items() %}<tr><td>{{ t }}</td><td class="num">{{ m|round|int }}</td></tr>{% endfor %}</tbody></table>
-  {% else %}<p class="muted">No time log yet: hours stay <span class="assumed">assumed</span>. The monthly invoice count from the VP Finance is also still needed (the ledger shows about {{ ts.ledger_invoices_per_month }} a month over the last twelve months; the process document says {{ ts.process_doc_invoices_per_month }}).</p>{% endif %}
+    <p>Time log: {{ ts.entries }} entries over {{ ts.days|length }} day(s).</p>
+    <table class="plain"><thead><tr><th>Type</th><th class="num">Minutes</th></tr></thead><tbody>{% for t, m in ts.by_type.items() %}<tr><td>{{ t }}</td><td class="num">{{ m|round|int }}</td></tr>{% endfor %}</tbody></table>
+  {% else %}<p class="muted small">No time log yet, so hours stay assumed. The monthly invoice count from the VP Finance is also still needed.</p>{% endif %}
 </div>
 
-<h2>6. Model checks</h2>
-<div class="grid2">
-<div class="panel">
-  <h3>Receipt matcher back-test</h3>
-  {% set m = run.matcher_backtest or {} %}
-  <p>{{ m.receipts }} historical bank receipts, invoice ID hidden, aliases learned only from earlier receipts.</p>
-  <table><tbody>{% for k, v in (m.counts or {}).items() %}<tr><td>{{ k }}</td><td class="num">{{ v }}</td><td class="num">{{ '%.1f'|format(100 * m.shares[k]) }}%</td></tr>{% endfor %}</tbody></table>
-</div>
-<div class="panel">
-  <h3>Health badge against history</h3>
-  {% set c = run.churn_backtest or {} %}
-  <p>Of <b>{{ c.churners }}</b> churned customers with usage three months before they left, <b>{{ c.under_half }}</b> were under 50% seat use and <b>{{ c.red }}</b> would have shown red on seat use alone.</p>
-  <details><summary>Show the churners</summary><table class="sortable"><thead><tr><th>Customer</th><th>Churned</th><th>Reason</th><th class="num">Seat use 3 months before</th></tr></thead><tbody>
-  {% for r in c.rows or [] %}<tr><td><a href="{{ url_for('customer', cid=r.customer_id) }}">{{ r.name }}</a></td><td>{{ r.churn_date }}</td><td>{{ r.churn_reason }}</td><td class="num">{{ r.seat_use|pct }}</td></tr>{% endfor %}
-  </tbody></table></details>
-</div>
+<h2 class="anchor" id="models">Model checks</h2>
+<div class="grid two">
+  <div class="card">
+    <div class="card-head">{{ ui.icon('dollar', 's') }}<h3>Receipt matcher back-test</h3></div>
+    {% set m = run.matcher_backtest or {} %}
+    <p class="small muted">{{ m.receipts }} historical bank receipts, invoice ID hidden, aliases learned only from earlier receipts.</p>
+    {% set tones = ['lane-paid', 'lane-flag', 'lane-check', 'lane-wait'] %}
+    <div class="sharebar" role="img" aria-label="Matcher outcomes">{% for k, v in (m.counts or {}).items() %}<span class="{{ tones[loop.index0 % 4] }}" style="flex:{{ v }}" title="{{ k }}: {{ v }}"></span>{% endfor %}</div>
+    <table class="plain"><tbody>{% for k, v in (m.counts or {}).items() %}<tr><td><span class="dot {{ tones[loop.index0 % 4] }}"></span> {{ k }}</td><td class="num">{{ v }}</td><td class="num">{{ '%.1f'|format(100 * m.shares[k]) }}%</td></tr>{% endfor %}</tbody></table>
+  </div>
+  <div class="card">
+    <div class="card-head">{{ ui.icon('renewals', 's') }}<h3>Health badge against history</h3></div>
+    {% set c = run.churn_backtest or {} %}
+    <div class="hero-facts" style="grid-template-columns:repeat(3,minmax(0,auto));margin-top:0">
+      <div><b>{{ c.churners }}</b>churned customers</div>
+      <div><b>{{ c.under_half }}</b>under 50% seat use</div>
+      <div><b>{{ c.red }}</b>red on seat use alone</div>
+    </div>
+    <p class="small muted" style="margin-top:10px">Seat use measured three months before each customer left.</p>
+    {% if c.rows %}<button class="btn secondary sm" type="button" data-detail="churners" data-title="Churned customers, seat use 3 months before">Show the churners</button>
+    <template id="churners"><table class="plain"><thead><tr><th>Customer</th><th>Churned</th><th>Reason</th><th class="num">Seat use</th></tr></thead><tbody>
+      {% for r in c.rows %}<tr><td><a href="{{ url_for('customer', cid=r.customer_id) }}">{{ r.name }}</a></td><td class="tnum">{{ r.churn_date }}</td><td>{{ r.churn_reason }}</td><td class="num">{{ r.seat_use|pct }}</td></tr>{% endfor %}
+    </tbody></table></template>{% endif %}
+  </div>
 </div>
 
-<h2>7. Message templates</h2>
+<h2 class="anchor" id="templates">Message templates</h2>
 <p class="small muted">Only an approved template can render, and nothing is sent in stage 0. The 45-day FINAL NOTICE never renders.</p>
-<table><thead><tr><th>Template</th><th>Status</th><th>Can render</th><th>Note</th></tr></thead><tbody>
-{% for t in run.templates or [] %}<tr><td>{{ t.name }}</td><td>{{ t.status }}</td><td>{% if t.renders %}<span class="ok-yes">yes</span>{% else %}<span class="ok-no">no</span> <small class="muted">{{ t.why }}</small>{% endif %}</td><td class="small">{{ t.note }}</td></tr>{% endfor %}
-</tbody></table>
+<div class="table-card static"><div class="table-scroll"><table class="fixed"><colgroup><col style="width:18%"><col style="width:11%"><col style="width:21%"><col style="width:50%"></colgroup><thead><tr><th>Template</th><th>Status</th><th>Can render</th><th>Note</th></tr></thead><tbody>
+{% for t in run.templates or [] %}<tr><td class="mono">{{ t.name }}</td><td><span class="pill">{{ t.status }}</span></td>
+  <td>{% if t.renders %}<span class="pill ok">yes</span>{% else %}<span class="pill bad">no</span><span class="sub">{{ t.why }}</span>{% endif %}</td><td class="small">{{ t.note }}</td></tr>{% endfor %}
+</tbody></table></div></div>
 
-<h2>8. Open items that depend on people</h2>
-<ul>
-  <li>Top-50 list confirmed by the VP Finance: {% if run.top50 and run.top50.confirmed %}<span class="ok-yes">yes</span> ({{ run.top50.confirmed_by }}, {{ run.top50.confirmed_on }}){% else %}<span class="ok-no">not yet</span>{% endif %}</li>
-  <li>Monthly invoice count from QuickBooks (VP Finance): time model stays “assumed volume” until it arrives.</li>
-  <li>Sender-list file for unknown ticket senders (Head of Support): that fix type is left out until approved.</li>
-  <li>Card write-off questions (VP Finance): what a write-off does to the account, the Stripe dunning setting, the approval path above $2,000.</li>
-</ul>
+<h2 class="anchor" id="open">Open items that depend on people</h2>
+<div class="card">
+  <ul class="reason-list">
+    <li>{% if run.top50 and run.top50.confirmed %}<span class="dot health-green"></span><span>Top-50 list confirmed by the VP Finance ({{ run.top50.confirmed_by }}, {{ run.top50.confirmed_on }}).</span>{% else %}<span class="dot health-red"></span><span><b>Top-50 list:</b> not yet confirmed by the VP Finance.</span>{% endif %}</li>
+    <li><span class="dot health-amber"></span><span><b>Monthly invoice count</b> from QuickBooks (VP Finance). The time model stays “assumed volume” until it arrives.</span></li>
+    <li><span class="dot health-amber"></span><span><b>Sender-list file</b> for unknown ticket senders (Head of Support). That fix type is left out until it is approved.</span></li>
+    <li><span class="dot health-amber"></span><span><b>Card write-off questions</b> (VP Finance): what a write-off does to the account, the Stripe dunning setting and the approval path above $2,000.</span></li>
+  </ul>
+</div>
 {% endblock %}

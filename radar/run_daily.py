@@ -280,6 +280,12 @@ def main(argv=None):
               ['invoice_id', 'verdict', 'lane', 'reason', 'who', 'date', 'original_lane', 'original_rule'])
     write_csv(os.path.join(out, 'check_log.csv'), check_log, ['invoice_id', 'rule', 'minutes', 'outcome', 'note'])
     write_csv(os.path.join(out, 'time_log.csv'), time_log, ['date', 'type', 'minutes', 'invoice_id'])
+    # Seeds for the Sheet's Config and Top-50 tabs (the Sheet uses them only while its tab is empty).
+    write_csv(os.path.join(out, 'config_in_use.csv'),
+              [dict(key=k, value=cfg[k], description=cfg.descriptions.get(k, '')) for k in cfg.defaults],
+              ['key', 'value', 'description'])
+    write_csv(os.path.join(out, 'top50_in_use.csv'), read_csv_if(top50),
+              ['customer_id', 'name', 'rank', 'arr', 'confirmed_by', 'confirmed_on'])
     write_json(os.path.join(out, 'run.json'), dict(
         as_of=stamp, run_at=dt.datetime.now().isoformat(timespec='minutes'), runner=a.runner or 'unknown',
         dev=a.dev, data_dir=os.path.abspath(data_dir), warnings=warnings, top50=t50,

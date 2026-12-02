@@ -14,6 +14,8 @@ It is **read-only**: it writes nothing to HubSpot, Stripe, QuickBooks or Zendesk
 | `radar/config/` | `defaults.csv` (lane names, reminder and card days, thresholds, escalation phrases; the Sheet's Config tab overrides them) and message templates. |
 | `radar/lib/` | The engine: loading, identity resolution, renewals, leads, data fixes, Customer 360, matcher, reports. |
 | `radar/web/` | The Account Radar web app (Flask). It runs on your own computer only. |
+| `radar/sheets/` | The AR Specialist's Collections Google Sheet: Apps Script `collections.gs` and its manifest. Installed by hand; see `radar/RUNBOOK.md`. |
+| `radar/RUNBOOK.md` | The 15-minute morning routine, and how to set up the Sheet once. |
 | `radar/launchers/` | Double-click launchers for Mac (`.command`) and Windows (`.bat`). |
 | `radar/tests/` | Unit, golden and acceptance tests. |
 | `ledgerline-data-room/` | The development data (as of 31 Oct 2026). Read-only. |
@@ -103,13 +105,15 @@ Use an account manager's name exactly as it appears in HubSpot, for example `Nad
 | Data fixes | `/fixes` | Stale billing contacts, name mismatches and consistency checks. Confirm or reject each one, or download the list as CSV. |
 | Reports | `/reports` | The pitch's figures against this run, the daily update draft, overrides by rule, Check closure and model back-tests. |
 
+Shortcuts: press `/` or `Ctrl+K` (`Cmd+K` on a Mac) to search from any page. The moon icon in the top bar switches between light and dark themes, and "Density" makes tables more compact. Both settings are remembered on your computer. On Collections and Leads, "Evidence" or "Details" opens the full text of a row in a side panel.
+
 ### 8. Run the tests
 
 ```bash
 python -m unittest discover radar/tests
 ```
 
-This takes about a second. Without Flask installed, the web tests are skipped and the engine tests still run.
+This takes a few seconds. Without Flask installed, the web tests are skipped. Without Node.js, the Sheet tests are skipped: they run the Apps Script against fake Google services. The engine tests always run.
 
 ## Where things are written
 
@@ -119,7 +123,7 @@ Everything goes under one "Account Radar" folder (`--home`). For development thi
 |---|---|---|
 | `in/` | Support | `tickets_sanitised.csv`, the sanitised ticket export |
 | `out/` | The morning run (one writer) | One CSV per view, `run.json`, and a dated worklist snapshot |
-| `from_sheet/` | The Collections Google Sheet | `overrides.csv`, `check_log.csv`, `time_log.csv`, `config.csv`, `top50.csv` |
+| `from_sheet/` | The Collections Google Sheet | `overrides.csv`, `check_log.csv`, `time_log.csv`, `config.csv`, `top50.csv`, `monday_baseline.csv` |
 | `from_app/` | Each person's web app | `lead_overrides_<name>.csv` and `fix_confirmations_<name>.csv`, one file per person |
 
 The next morning's run reads `from_sheet/` and `from_app/`. If `from_sheet/` has no copy of a file, the repo's development copies in `radar/` are used: `top50.csv`, `overrides.csv` and `check_log.csv`.

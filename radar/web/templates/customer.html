@@ -1,67 +1,99 @@
 {% extends 'base.html' %}
 {% block title %}{{ f.name }}{% endblock %}
 {% block body %}
-<h1>{{ f.name }} {% if f.health %}<span class="badge {{ f.health }}">{{ f.health }}</span>{% else %}<span class="badge grey">{{ f.status }}</span>{% endif %}</h1>
-<p class="lead">{{ f.customer_id }} · {{ f.website }} · {{ f.industry }}, {{ f.country }}, {{ f.employees }} staff</p>
-
-<div class="grid2">
-  <div class="panel">
-    <dl class="kv">
-      <dt>Status</dt><dd>{{ f.status }}{% if f.churn_date %} (churned {{ f.churn_date }}: {{ f.churn_reason }}){% endif %}</dd>
-      <dt>Plan</dt><dd>{{ f.plan }}</dd>
-      <dt>ARR</dt><dd>{{ f.arr|money }}</dd>
-      <dt>Seats paid</dt><dd>{{ f.seats }}</dd>
-      <dt>Renewal date</dt><dd>{{ f.renewal_date or '–' }}{% if renewal %} <span class="tag warn">in {{ renewal.days_to_renewal }} days</span>{% endif %}</dd>
-      <dt>Account manager</dt><dd>{{ f.account_manager }}</dd>
-      <dt>Pays by</dt><dd>{{ f.payment_method }}</dd>
-      <dt>Latest NPS</dt><dd>{% if f.latest_nps %}{{ f.latest_nps }} <small class="muted">({{ f.latest_nps_date }})</small>{% else %}–{% endif %}</dd>
-    </dl>
+{% set tone = {'red': 'var(--bad-fg)', 'amber': 'var(--warn-fg)', 'green': 'var(--ok-fg)'}.get(f.health, 'var(--accent)') %}
+<div class="card hero">
+  <div class="ring" role="img" aria-label="Seat use {{ f.seat_use|pct }}">
+    <svg viewBox="0 0 92 92"><circle class="track" cx="46" cy="46" r="{{ ring.r }}" fill="none" stroke-width="8"/>
+      <circle cx="46" cy="46" r="{{ ring.r }}" fill="none" stroke="{{ tone }}" stroke-width="8" stroke-linecap="round" stroke-dasharray="{{ ring.dash }} {{ ring.c }}"/></svg>
+    <div class="val"><div><b>{{ f.seat_use|pct }}</b><br><small>seat use</small></div></div>
   </div>
-  <div class="panel">
-    <h3 style="margin-top:0">Seat use</h3>
-    {% if spark %}
-      <p style="font-size:22px;margin:4px 0"><b>{{ f.seat_use|pct }}</b> <small class="muted">{{ f.active_users }} active of {{ f.seats_licensed }} licensed, {{ f.usage_month }}</small>
-      {% if f.expansion %}<span class="tag good">expansion: uses every seat</span>{% endif %}</p>
-      <svg class="spark" width="{{ spark.w + 10 }}" height="{{ spark.h + 6 }}" viewBox="-4 -3 {{ spark.w + 10 }} {{ spark.h + 6 }}" role="img" aria-label="Seat use trend">
-        <line x1="0" x2="{{ spark.w }}" y1="{{ spark.half_y }}" y2="{{ spark.half_y }}"></line>
-        <polyline points="{{ spark.points }}"></polyline>
-        <circle cx="{{ spark.last[0] }}" cy="{{ spark.last[1] }}" r="3" fill="currentColor"></circle>
-      </svg>
-      <div class="small muted">Last {{ spark.labels|length }} months: {% for m, v in spark.labels %}{{ m[5:] }}/{{ m[2:4] }} {{ v|pct }}{{ ', ' if not loop.last }}{% endfor %}. Dashed line: 50%.</div>
-    {% else %}<p class="muted">No usage data.</p>{% endif %}
-    {% if f.health %}
-    <h3>Health: <span class="badge {{ f.health }}">{{ f.health }}</span> <small class="muted">{{ f.risk_points }} risk points</small></h3>
-    <ul class="small">{% for r in reasons %}<li>{{ r }}</li>{% endfor %}</ul>
-    <p class="small muted">Red at {{ run.config.health_red_at }}+ points, amber at {{ run.config.health_amber_at }}–{{ run.config.health_red_at|int - 1 }}. Weights are in the config and shown on every row.</p>
-    {% endif %}
+  <div>
+    <div class="eyebrow">{{ f.customer_id }} · {{ f.industry }}, {{ f.country }}</div>
+    <h1 style="margin:2px 0 6px">{{ f.name }}</h1>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      {% if f.health %}{{ ui.health(f.health) }}{% else %}<span class="pill">{{ f.status }}</span>{% endif %}
+      {% if f.expansion %}<span class="pill ok">{{ ui.icon('trend', 's') }}Expansion: uses every seat</span>{% endif %}
+      {% if renewal %}<span class="pill warn">{{ ui.icon('renewals', 's') }}Renews in {{ renewal.days_to_renewal }} days</span>{% endif %}
+      {% if wl %}<span class="pill bad">{{ ui.icon('collections', 's') }}{{ wl|length }} overdue</span>{% endif %}
+      {% if f.website %}<span class="muted small">{{ f.website }}</span>{% endif %}
+    </div>
+    <div class="hero-facts">
+      <div><b>{{ f.arr|money }}</b>ARR</div>
+      <div><b>{{ f.plan or '–' }}</b>plan</div>
+      <div><b>{{ f.active_users or '–' }} / {{ f.seats_licensed or f.seats or '–' }}</b>active / licensed seats</div>
+      <div><b>{{ f.renewal_date or '–' }}</b>renewal date</div>
+    </div>
   </div>
 </div>
 
-<h2>Unpaid and failed invoices</h2>
-{% if invoices %}
-<div class="tablewrap"><table><thead><tr><th>Invoice</th><th>Issued</th><th>Due</th><th class="num">Amount</th><th class="num">Days past due</th><th>Status</th><th>Collections lane</th></tr></thead><tbody>
-{% for i in invoices %}{% set w = wl.get(i.invoice_id) %}
-<tr><td>{{ i.invoice_id }}</td><td>{{ i.issue_date }}</td><td>{{ i.due_date }}</td><td class="num">{{ i.amount|money }}</td><td class="num">{{ i.days_past_due }}</td><td>{{ i.status }}</td>
-<td>{% if w %}<a href="{{ url_for('collections_view', am=f.account_manager) }}#{{ i.invoice_id }}"><span class="lane {{ lane_class.get(w.lane_key,'') }}">{{ w.lane }}</span></a> <small>{{ w.why[:140] }}</small>{% else %}<small class="muted">not yet due</small>{% endif %}</td></tr>
-{% endfor %}</tbody></table></div>
-{% else %}<p class="muted">No unpaid invoices.</p>{% endif %}
+<div class="grid two" style="margin-top:16px">
+  <div class="card">
+    <div class="card-head">{{ ui.icon('trend', 's') }}<h2>Seat use</h2>{% if f.usage_month %}<span class="more muted">to {{ f.usage_month }}</span>{% endif %}</div>
+    {% if spark %}
+    <svg class="chart" viewBox="0 0 {{ spark.w }} {{ spark.h }}" role="img" aria-labelledby="chart-desc">
+      <desc id="chart-desc">Seat use by month: {% for m, v in spark.labels %}{{ m }} {{ v|pct }}{{ ', ' if not loop.last }}{% endfor %}. The dashed line is 50%.</desc>
+      {% for gy, gl in spark.grid %}<line class="grid-line" x1="{{ spark.x0 }}" x2="{{ spark.x1 }}" y1="{{ gy }}" y2="{{ gy }}"/><text x="{{ spark.x0 - 6 }}" y="{{ gy + 4 }}" text-anchor="end">{{ gl }}</text>{% endfor %}
+      <line class="threshold" x1="{{ spark.x0 }}" x2="{{ spark.x1 }}" y1="{{ spark.half_y }}" y2="{{ spark.half_y }}"/>
+      <polygon class="area" points="{{ spark.area }}"/>
+      <polyline class="line" points="{{ spark.line }}"/>
+      {% for x, y, m, v in spark.pts %}<circle class="pt" cx="{{ x }}" cy="{{ y }}" r="{{ 4 if loop.last else 2.6 }}"><title>{{ m }}: {{ v|pct }}</title></circle>{% endfor %}
+      {% for x, l in spark.xlabels %}<text x="{{ x }}" y="{{ spark.label_y }}" text-anchor="middle">{{ l }}</text>{% endfor %}
+    </svg>
+    <p class="small muted" style="margin:6px 0 0">Active users divided by licensed seats each month. Under the dashed 50% line adds risk points.</p>
+    {% else %}{{ ui.empty('No usage data', 'The product usage export has no rows for this customer.') }}{% endif %}
+  </div>
+  <div class="card">
+    <div class="card-head">{{ ui.icon('shield', 's') }}<h2>Health</h2>{% if f.health %}<span class="more muted">{{ f.risk_points }} risk points</span>{% endif %}</div>
+    {% if f.health %}
+      {% if reasons %}<ul class="reason-list">{% for r in reasons %}<li><span class="dot health-{{ f.health }}"></span><span>{{ r }}</span></li>{% endfor %}</ul>
+      {% else %}<p>No risk points.</p>{% endif %}
+      <p class="small muted" style="margin-top:12px">Red at {{ run.config.health_red_at }}+ points, amber at {{ run.config.health_amber_at }}–{{ run.config.health_red_at|int - 1 }}. The weights are in the config.</p>
+    {% else %}<p class="muted">No health score: this customer is {{ f.status }}.</p>{% endif %}
+    <dl class="kv" style="margin-top:16px">
+      <dt>Status</dt><dd>{{ f.status }}{% if f.churn_date %} (churned {{ f.churn_date }}: {{ f.churn_reason }}){% endif %}</dd>
+      <dt>Account manager</dt><dd>{{ f.account_manager or '–' }}</dd>
+      <dt>Pays by</dt><dd>{{ f.payment_method or '–' }}</dd>
+      <dt>Seats paid</dt><dd>{{ f.seats or '–' }}</dd>
+      <dt>Staff</dt><dd>{{ f.employees or '–' }}</dd>
+      <dt>Latest NPS</dt><dd>{% if f.latest_nps %}{{ f.latest_nps }} <span class="muted">({{ f.latest_nps_date }})</span>{% else %}–{% endif %}</dd>
+    </dl>
+  </div>
+</div>
 
-<h2>Support tickets <small class="muted">(sanitised snippets only)</small></h2>
+<nav class="section-nav" aria-label="Sections">
+  <a href="#invoices">Unpaid invoices <span class="n">{{ invoices|length }}</span></a>
+  <a href="#tickets">Support tickets <span class="n">{{ tickets|length }}</span></a>
+  {% if leads %}<a href="#leads">Leads <span class="n">{{ leads|length }}</span></a>{% endif %}
+  {% if fixes %}<a href="#fixes">Data fixes <span class="n">{{ fixes|length }}</span></a>{% endif %}
+</nav>
+
+<h2 class="anchor" id="invoices">Unpaid and failed invoices</h2>
+{% if invoices %}
+<div class="table-card static"><div class="table-scroll"><table><thead><tr><th>Invoice</th><th>Issued</th><th>Due</th><th class="num">Amount</th><th class="num">Days late</th><th>Status</th><th>Collections lane</th></tr></thead><tbody>
+{% for i in invoices %}{% set w = wl.get(i.invoice_id) %}
+<tr><td class="mono">{{ i.invoice_id }}</td><td class="tnum">{{ i.issue_date }}</td><td class="tnum">{{ i.due_date }}</td><td class="num">{{ i.amount|money }}</td><td class="num">{{ i.days_past_due }}</td><td>{{ i.status }}</td>
+<td>{% if w %}<a href="{{ url_for('collections_view', am=f.account_manager) }}#{{ i.invoice_id }}">{{ ui.lane(w.lane_key, w.lane) }}</a><div class="clamp sub">{{ w.why }}</div>{% else %}<span class="subtle">not yet due</span>{% endif %}</td></tr>
+{% endfor %}</tbody></table></div></div>
+{% else %}<div class="card">{{ ui.empty('Nothing unpaid', 'This customer has no unpaid or failed invoices.', 'check') }}</div>{% endif %}
+
+<h2 class="anchor" id="tickets">Support tickets <span class="pill">sanitised snippets only</span></h2>
 {% if tickets %}
-<div class="tablewrap"><table><thead><tr><th>Ticket</th><th>Created</th><th>Status</th><th>Category</th><th>Subject and snippet</th></tr></thead><tbody>
-{% for t in tickets %}<tr><td>{{ t.ticket_id }}</td><td>{{ t.created_at[:10] }}</td><td>{% if t.status in ('open','pending') %}<span class="tag warn">{{ t.status }}</span>{% else %}{{ t.status }}{% endif %}</td><td>{{ t.category or 'untagged' }}</td>
-<td><b>{{ t.subject }}</b><div class="snippet">{{ t.snippet }}</div></td></tr>{% endfor %}
-</tbody></table></div>
-{% else %}<p class="muted">No tickets in the export window.</p>{% endif %}
+<div class="table-card static"><div class="table-scroll"><table><thead><tr><th>Ticket</th><th>Created</th><th>Status</th><th>Category</th><th>Subject and snippet</th></tr></thead><tbody>
+{% for t in tickets %}<tr><td class="mono">{{ t.ticket_id }}</td><td class="tnum">{{ t.created_at[:10] }}</td><td>{% if t.status in ('open', 'pending') %}<span class="pill warn">{{ t.status }}</span>{% else %}<span class="pill">{{ t.status }}</span>{% endif %}</td><td>{{ t.category or 'untagged' }}</td>
+<td><div class="primary">{{ t.subject }}</div><div class="snippet">{{ t.snippet }}</div></td></tr>{% endfor %}
+</tbody></table></div></div>
+{% else %}<div class="card">{{ ui.empty('No tickets', 'No tickets from this customer in the export window.', 'ticket') }}</div>{% endif %}
 
 {% if leads %}
-<h2>Recent leads from this customer</h2>
-<div class="tablewrap"><table><thead><tr><th>Lead</th><th>Created</th><th>Message</th><th>Routed to</th></tr></thead><tbody>
-{% for l in leads %}<tr><td>{{ l.name }} <small class="muted">{{ l.job_title }}</small></td><td>{{ l.created_at }}</td><td class="small">{{ l.message }}</td><td>{{ l.routed_to }}</td></tr>{% endfor %}
-</tbody></table></div>{% endif %}
+<h2 class="anchor" id="leads">Recent leads from this customer</h2>
+<div class="table-card static"><div class="table-scroll"><table><thead><tr><th>Lead</th><th>Created</th><th>Message</th><th>Routed to</th></tr></thead><tbody>
+{% for l in leads %}<tr><td><div class="primary">{{ l.name }}</div><span class="sub">{{ l.job_title }}</span></td><td class="tnum">{{ l.created_at[:10] }}</td><td><div class="clamp">{{ l.message }}</div></td><td>{{ l.routed_to }}</td></tr>{% endfor %}
+</tbody></table></div></div>{% endif %}
 
 {% if fixes %}
-<h2>Open data fixes</h2>
-<ul>{% for x in fixes %}<li><span class="tag">{{ fix_labels.get(x.fix_type, x.fix_type) }}</span> {{ x.problem }} <small class="muted">{{ x.suggestion }}</small></li>{% endfor %}</ul>
+<h2 class="anchor" id="fixes">Open data fixes</h2>
+<div class="card"><ul class="reason-list">{% for x in fixes %}<li><span class="pill">{{ fix_labels.get(x.fix_type, x.fix_type) }}</span><span>{{ x.problem }} <span class="muted">{{ x.suggestion }}</span></span></li>{% endfor %}</ul>
+  <p style="margin:12px 0 0"><a href="{{ url_for('fixes_view') }}">Decide in Data fixes →</a></p></div>
 {% endif %}
 {% endblock %}

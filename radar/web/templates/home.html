@@ -1,63 +1,82 @@
 {% extends 'base.html' %}
 {% block title %}Home{% endblock %}
 {% block body %}
+{% set total_amt = lanes.values()|sum(attribute='amount') %}
+{% set total_n = lanes.values()|sum(attribute='n') %}
 {% if runner_mode %}
 <form class="runbox" method="post" action="{{ url_for('run_today') }}">
   <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
-  <div><b>Morning runner</b><br><small>Reads today's exports and Support's sanitised ticket file, then publishes to the shared out/ folder.</small></div>
-  <button type="submit" style="margin-left:auto">Run today's update</button>
+  {{ ui.icon('play') }}
+  <div><b>Morning runner</b><br><small class="muted">Reads today's exports and Support's sanitised ticket file, then publishes to the shared out/ folder.</small></div>
+  <button class="btn" type="submit" style="margin-left:auto">Run today's update</button>
 </form>
 {% endif %}
-<h1>Good to see you, {{ me.name.split(' ')[0] }}</h1>
-<p class="lead">Before you call a customer, chase an invoice or prepare a renewal, look them up here.</p>
 
-<form action="{{ url_for('search') }}" method="get" class="panel" style="display:flex;gap:8px">
-  <input type="search" name="q" placeholder="Customer name, payer name, web domain or ID (try “HUME”)" style="flex:1;padding:9px;font-size:15px" autofocus>
-  <button type="submit">Find customer</button>
+{{ ui.page_head('Good to see you, ' ~ me.name.split(' ')[0], 'Before you call a customer, chase an invoice or prepare a renewal, look them up here.', eyebrow=me.role) }}
+
+<form class="home-search" action="{{ url_for('search') }}" method="get" role="search">
+  {{ ui.icon('search') }}
+  <label class="sr-only" for="home-q">Find a customer</label>
+  <input id="home-q" type="search" name="q" placeholder="Customer name, payer name, web domain or ID (try “HUME”)">
+  <button class="btn" type="submit">Find customer</button>
 </form>
 
-{% if run.warnings %}<div class="panel"><b>Warnings from this run</b><ul>{% for w in run.warnings %}<li>{{ w }}</li>{% endfor %}</ul></div>{% endif %}
+<div class="kpis">
+  {{ ui.kpi('Active customers', n_customers, 'in the customer list', 'users') }}
+  {{ ui.kpi('Renewals at risk', at_risk, 'red health, renewing in the next 120 days', 'renewals', url_for('renewals_view'), 'bad' if at_risk else '') }}
+  {{ ui.kpi('Overdue', total_amt|money, total_n ~ ' invoices in the worklist', 'dollar', url_for('collections_view')) }}
+  {{ ui.kpi('Real prospects', prospects, 'leads in the last ' ~ (run.config.lead_triage_days if run.config else 30) ~ ' days', 'leads', url_for('leads_view', lane='Real prospect')) }}
+  {{ ui.kpi('Data fixes open', open_fixes.values()|sum, 'for Sales Ops', 'fixes', url_for('fixes_view', status='open')) }}
+</div>
 
-<div class="cards">
-  <div class="card"><div class="n">{{ n_customers }}</div><div class="l">active customers</div></div>
-  <div class="card"><div class="n">{{ at_risk }}</div><div class="l">renewals in the next 120 days with a red health badge</div></div>
-  <div class="card"><div class="n">{{ lanes.values()|sum(attribute='n') }}</div><div class="l">overdue invoices in the collections worklist</div></div>
-  <div class="card"><div class="n">{{ prospects }}</div><div class="l">real prospects in lead triage (last {{ run.config.lead_triage_days if run.config else 30 }} days)</div></div>
-  <div class="card"><div class="n">{{ open_fixes.values()|sum }}</div><div class="l">data fixes open</div></div>
+<div class="card">
+  <div class="card-head"><h2>Collections at a glance</h2><a class="more" href="{{ url_for('collections_view') }}">Open the worklist →</a></div>
+  {% if total_amt %}
+  <div class="sharebar" role="img" aria-label="Overdue dollars by lane">
+    {% for key, v in lanes.items() if v.n %}<span class="lane-{{ key }}" style="flex:{{ v.amount }}" title="{{ v.name }}: {{ v.amount|money }}"></span>{% endfor %}
+  </div>
+  <div class="legend">
+    {% for key, v in lanes.items() if v.n %}<a href="{{ url_for('collections_view', lane=key) }}"><span class="dot lane-{{ key }}"></span>{{ v.name }} <b>{{ v.n }}</b> · {{ v.amount|money }}</a>{% endfor %}
+  </div>
+  {% else %}{{ ui.empty('No overdue invoices', 'The worklist is empty in this run.') }}{% endif %}
 </div>
 
 <h2>Your work today</h2>
-<div class="grid2">
-  <div class="panel">
-    <h3>Your renewals at risk</h3>
-    {% if mine.renewals %}<table><thead><tr><th>Customer</th><th>Renews</th><th>Health</th><th class="num">ARR</th></tr></thead><tbody>
-      {% for r in mine.renewals[:12] %}<tr><td><a href="{{ url_for('customer', cid=r.customer_id) }}">{{ r.name }}</a></td><td>{{ r.renewal_date }}</td><td><span class="badge {{ r.health }}">{{ r.health }}</span></td><td class="num">{{ r.arr|money }}</td></tr>{% endfor %}
-    </tbody></table>{% if mine.renewals|length > 12 %}<p class="small"><a href="{{ url_for('renewals_view', am=me.name) }}">All {{ mine.renewals|length }} →</a></p>{% endif %}
-    {% else %}<p class="muted small">None. Account managers see their customers renewing in the next 120 days with at least one risk point.</p>{% endif %}
+<div class="grid two">
+  <div class="card">
+    <div class="card-head">{{ ui.icon('renewals', 's') }}<h3>Your renewals at risk</h3>{% if mine.renewals %}<a class="more" href="{{ url_for('renewals_view', am=me.name) }}">All {{ mine.renewals|length }} →</a>{% endif %}</div>
+    {% if mine.renewals %}<table class="plain"><thead><tr><th>Customer</th><th>Renews</th><th>Health</th><th class="num">ARR</th></tr></thead><tbody>
+      {% for r in mine.renewals[:8] %}<tr><td><a href="{{ url_for('customer', cid=r.customer_id) }}">{{ r.name }}</a></td><td class="tnum">{{ r.renewal_date }}</td><td>{{ ui.health(r.health) }}</td><td class="num">{{ r.arr|money }}</td></tr>{% endfor %}
+    </tbody></table>
+    {% else %}{{ ui.empty('Nothing at risk', 'Account managers see their customers renewing in the next 120 days with at least one risk point.', 'check') }}{% endif %}
   </div>
-  <div class="panel">
-    <h3>Your customers' overdue invoices</h3>
-    {% if mine.overdue %}<table><thead><tr><th>Invoice</th><th>Customer</th><th>Lane</th><th class="num">Amount</th></tr></thead><tbody>
-      {% for r in mine.overdue %}<tr><td>{{ r.invoice_id }}</td><td><a href="{{ url_for('customer', cid=r.customer_id) }}">{{ r.customer }}</a></td><td><span class="lane {{ lane_class.get(r.lane_key,'') }}">{{ r.lane }}</span></td><td class="num">{{ r.amount|money }}</td></tr>{% endfor %}
-    </tbody></table><p class="small muted">Finance tells you before contacting your customer. <a href="{{ url_for('collections_view', am=me.name) }}">See the evidence →</a></p>
-    {% else %}<p class="muted small">None.</p>{% endif %}
+  <div class="card">
+    <div class="card-head">{{ ui.icon('collections', 's') }}<h3>Your customers' overdue invoices</h3>{% if mine.overdue %}<a class="more" href="{{ url_for('collections_view', am=me.name) }}">See the evidence →</a>{% endif %}</div>
+    {% if mine.overdue %}<table class="plain"><thead><tr><th>Customer</th><th>Lane</th><th class="num">Amount</th></tr></thead><tbody>
+      {% for r in mine.overdue[:8] %}<tr><td><a href="{{ url_for('customer', cid=r.customer_id) }}">{{ r.customer }}</a><span class="sub">{{ r.invoice_id }}</span></td><td>{{ ui.lane(r.lane_key, r.lane) }}</td><td class="num">{{ r.amount|money }}</td></tr>{% endfor %}
+    </tbody></table><p class="small muted" style="margin:10px 0 0">Finance tells you before contacting your customer.</p>
+    {% else %}{{ ui.empty('No overdue invoices', 'None of your customers has an overdue invoice in this run.', 'check') }}{% endif %}
   </div>
-  <div class="panel">
-    <h3>Leads waiting for you</h3>
-    {% if mine.leads %}<table><thead><tr><th>Lead</th><th>Company</th><th>Lane</th></tr></thead><tbody>
-      {% for r in mine.leads[:12] %}<tr><td>{{ r.name }} <small class="muted">{{ r.created_at[:10] }}</small></td><td>{% if r.customer_id %}<a href="{{ url_for('customer', cid=r.customer_id) }}">{{ r.company }}</a>{% else %}{{ r.company }}{% endif %}</td><td>{{ r.lane }}</td></tr>{% endfor %}
-    </tbody></table><p class="small"><a href="{{ url_for('leads_view') }}">Lead triage →</a></p>
-    {% else %}<p class="muted small">None.</p>{% endif %}
+  <div class="card">
+    <div class="card-head">{{ ui.icon('leads', 's') }}<h3>Leads waiting for you</h3>{% if mine.leads %}<a class="more" href="{{ url_for('leads_view') }}">Lead triage →</a>{% endif %}</div>
+    {% if mine.leads %}<table class="plain"><thead><tr><th>Lead</th><th>Company</th><th>Lane</th></tr></thead><tbody>
+      {% for r in mine.leads[:8] %}<tr><td>{{ r.name }}<span class="sub">{{ r.created_at[:10] }}</span></td><td>{% if r.customer_id %}<a href="{{ url_for('customer', cid=r.customer_id) }}">{{ r.company }}</a>{% else %}{{ r.company }}{% endif %}</td><td><span class="pill">{{ r.lane }}</span></td></tr>{% endfor %}
+    </tbody></table>
+    {% else %}{{ ui.empty('No leads for you', 'Leads from existing customers go to their account manager; prospects go to the SDR and executives.', 'check') }}{% endif %}
   </div>
-  <div class="panel">
-    <h3>Data fixes open</h3>
-    {% if open_fixes %}<ul>{% for t, n in open_fixes.most_common() %}<li><a href="{{ url_for('fixes_view', type=t, status='open') }}">{{ fix_labels.get(t, t) }}</a>: {{ n }}</li>{% endfor %}</ul>
-    {% else %}<p class="muted small">None.</p>{% endif %}
+  <div class="card">
+    <div class="card-head">{{ ui.icon('fixes', 's') }}<h3>Data fixes open</h3></div>
+    {% if open_fixes %}<table class="plain"><tbody>
+      {% for t, n in open_fixes.most_common() %}<tr><td><a href="{{ url_for('fixes_view', type=t, status='open') }}">{{ fix_labels.get(t, t) }}</a></td><td class="num">{{ n }}</td></tr>{% endfor %}
+    </tbody></table>
+    {% else %}{{ ui.empty('All clear', 'No data fixes are open.', 'check') }}{% endif %}
   </div>
 </div>
 
-<h2>Collections at a glance</h2>
-<div class="cards">
-{% for key, v in lanes.items() if v.n %}<a class="card" href="{{ url_for('collections_view', lane=key) }}" style="color:inherit"><span class="lane {{ lane_class.get(key,'') }}">{{ v.name }}</span><div class="n">{{ v.n }}</div><div class="l">{{ v.amount|money }}</div></a>{% endfor %}
+{% if run.warnings %}
+<h2>From this morning's run</h2>
+<div class="card">
+  {% for w in run.warnings %}<div class="callout warn">{{ ui.icon('alert', 's') }}<span>{{ w }}</span></div>{% endfor %}
 </div>
+{% endif %}
 {% endblock %}

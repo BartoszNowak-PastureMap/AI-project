@@ -1,7 +1,8 @@
 {% extends 'base.html' %}
 {% block title %}Not available{% endblock %}
 {% block body %}
-<h1>Not available</h1>
-<p class="lead">{{ message }}</p>
-<p><a href="{{ url_for('home') }}">Back to home</a></p>
+{{ ui.page_head('Not available', eyebrow='Account Radar') }}
+<div class="card">
+  <div class="empty">{{ ui.icon('alert') }}<b>{{ message }}</b><a class="btn secondary" href="{{ url_for('home') }}" style="margin-top:14px">Back to home</a></div>
+</div>
 {% endblock %}
