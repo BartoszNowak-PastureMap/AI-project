@@ -52,7 +52,9 @@ def open_tickets_by_customer(data):
 def risk(cfg, seat, n_open_tickets, overdue_rows, nps_row):
     """Returns (points, [reasons])."""
     pts, why = 0, []
-    if seat is not None and seat < float(cfg['seat_use_low']):
+    if seat is None:
+        why.append('No product usage data, so seat use is unknown: +0')
+    elif seat < float(cfg['seat_use_low']):
         p = cfg.num('risk_low_seat_use')
         pts += p
         why.append(f'Seat use {seat:.0%} (under {float(cfg["seat_use_low"]):.0%}): +{p}')

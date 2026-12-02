@@ -34,6 +34,56 @@ SCHEMA = {
                                   'accounting_integration'],
 }
 
+# Typed columns, checked on load: a value that does not parse stops the run (blank is allowed where marked).
+# 'date' is YYYY-MM-DD, 'minute' is YYYY-MM-DD HH:MM, 'month' is YYYY-MM, 'number' is a decimal number.
+TYPES = {
+    'customers/customers.csv': dict(signup_date='date', churn_date='date?', renewal_date='date?',
+                                    current_seats='number?', current_arr='number?', employees='number?'),
+    'customers/contracts.csv': dict(term_start='date', term_end='date', seats='number', arr='number',
+                                    price_per_seat_per_month='number?', platform_fee='number?', prior_arr='number?'),
+    'finance/invoices.csv': dict(issue_date='date', due_date='date', paid_date='date?', amount='number'),
+    'finance/payments.csv': dict(received_date='date', applied_date='date?', amount='number'),
+    'finance/ar_aging.csv': dict(issue_date='date', due_date='date', amount='number', days_past_due='number'),
+    'sales/leads.csv': dict(created_at='minute', first_response_at='minute?'),
+    'sales/opportunities.csv': dict(created_date='date', close_date='date?', expected_close_date='date?',
+                                    amount_arr='number?', prior_arr='number?'),
+    'support/nps_responses.csv': dict(responded_on='date', score='number'),
+    'product/usage_monthly.csv': dict(month='month', seats_licensed='number', active_users='number'),
+}
+_FORMATS = {'date': '%Y-%m-%d', 'minute': '%Y-%m-%d %H:%M', 'month': '%Y-%m'}
+
+
+def _value_ok(kind, v):
+    if kind == 'number':
+        try:
+            float(v)
+            return True
+        except ValueError:
+            return False
+    try:
+        dt.datetime.strptime(v, _FORMATS[kind])
+        return True
+    except ValueError:
+        return False
+
+
+def check_types(name, rows, types):
+    """Raises LoadError naming the column, how many rows fail and the first one."""
+    problems = []
+    for col, spec in types.items():
+        kind, optional = spec.rstrip('?'), spec.endswith('?')
+        bad = [(i, r.get(col, '')) for i, r in enumerate(rows, 2)
+               if not (optional and not (r.get(col) or '').strip()) and not _value_ok(kind, (r.get(col) or '').strip())]
+        if bad:
+            line, val = bad[0]
+            want = 'a number' if kind == 'number' else _FORMATS[kind].replace('%Y', 'YYYY').replace('%m', 'MM') \
+                .replace('%d', 'DD').replace('%H', 'HH').replace('%M', 'MM')
+            problems.append(f'{col}: {len(bad)} row(s) not {want}{"" if optional else " (required)"}, '
+                            f'first on line {line}: "{val}"')
+    if problems:
+        raise LoadError(f'{name}: ' + '; '.join(problems) + '. Check the export before running again.')
+
+
 # The sanitiser's output columns. Anything else is refused (ground rule 3: full ticket text never leaves Support).
 SANITISED_TICKET_COLUMNS = ['ticket_id', 'created_at', 'customer_id', 'customer_name', 'category', 'priority', 'status',
                             'resolved_at', 'subject', 'body', 'sanitiser_version']
@@ -45,7 +95,7 @@ class LoadError(Exception):
     """Raised when an input is missing, has the wrong columns or is not sanitiser output."""
 
 
-def read_csv(path, expected=None):
+def read_csv(path, expected=None, types=None):
     if not os.path.exists(path):
         raise LoadError(f'Missing input: {path}')
     with open(path, newline='', encoding='utf-8') as f:
@@ -57,6 +107,8 @@ def read_csv(path, expected=None):
         extra = [c for c in header if c not in expected]
         raise LoadError(f'{os.path.basename(path)}: columns do not match the expected export. '
                         f'Missing {missing or "none"}, unexpected {extra or "none"}.')
+    if types:
+        check_types(os.path.basename(path), rows, types)
     return rows
 
 
@@ -124,16 +176,16 @@ class Data:
     def __init__(self, data_dir, tickets_path):
         self.data_dir = data_dir
         p = lambda rel: os.path.join(data_dir, rel)
-        self.customers = read_csv(p('customers/customers.csv'), SCHEMA['customers/customers.csv'])
-        self.contacts = read_csv(p('customers/contacts.csv'), SCHEMA['customers/contacts.csv'])
-        self.contracts = read_csv(p('customers/contracts.csv'), SCHEMA['customers/contracts.csv'])
-        self.invoices = read_csv(p('finance/invoices.csv'), SCHEMA['finance/invoices.csv'])
-        self.payments = read_csv(p('finance/payments.csv'), SCHEMA['finance/payments.csv'])
-        self.ar = read_csv(p('finance/ar_aging.csv'), SCHEMA['finance/ar_aging.csv'])
-        self.leads = read_csv(p('sales/leads.csv'), SCHEMA['sales/leads.csv'])
-        self.opportunities = read_csv(p('sales/opportunities.csv'), SCHEMA['sales/opportunities.csv'])
-        self.nps = read_csv(p('support/nps_responses.csv'), SCHEMA['support/nps_responses.csv'])
-        self.usage = read_csv(p('product/usage_monthly.csv'), SCHEMA['product/usage_monthly.csv'])
+        self.customers = read_csv(p('customers/customers.csv'), SCHEMA['customers/customers.csv'], TYPES.get('customers/customers.csv'))
+        self.contacts = read_csv(p('customers/contacts.csv'), SCHEMA['customers/contacts.csv'], TYPES.get('customers/contacts.csv'))
+        self.contracts = read_csv(p('customers/contracts.csv'), SCHEMA['customers/contracts.csv'], TYPES.get('customers/contracts.csv'))
+        self.invoices = read_csv(p('finance/invoices.csv'), SCHEMA['finance/invoices.csv'], TYPES.get('finance/invoices.csv'))
+        self.payments = read_csv(p('finance/payments.csv'), SCHEMA['finance/payments.csv'], TYPES.get('finance/payments.csv'))
+        self.ar = read_csv(p('finance/ar_aging.csv'), SCHEMA['finance/ar_aging.csv'], TYPES.get('finance/ar_aging.csv'))
+        self.leads = read_csv(p('sales/leads.csv'), SCHEMA['sales/leads.csv'], TYPES.get('sales/leads.csv'))
+        self.opportunities = read_csv(p('sales/opportunities.csv'), SCHEMA['sales/opportunities.csv'], TYPES.get('sales/opportunities.csv'))
+        self.nps = read_csv(p('support/nps_responses.csv'), SCHEMA['support/nps_responses.csv'], TYPES.get('support/nps_responses.csv'))
+        self.usage = read_csv(p('product/usage_monthly.csv'), SCHEMA['product/usage_monthly.csv'], TYPES.get('product/usage_monthly.csv'))
         self.tickets = read_sanitised_tickets(tickets_path)
         # Which escalation-phrase list marked the tickets (the part after "/" in sanitiser_version).
         self.ticket_phrase_ids = {t['sanitiser_version'].partition('/')[2] for t in self.tickets}

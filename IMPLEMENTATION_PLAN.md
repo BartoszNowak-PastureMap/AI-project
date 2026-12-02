@@ -393,6 +393,21 @@ Decisions:
 - **Receipt matching stays strict.** It uses learned aliases and exact names only, never suffix stripping. The looser rule mis-assigned 4 receipts, and a wrong receipt match puts money on the wrong customer.
 - **`matcher.py` back-test.** Hide the invoice ID on all 2,559 historical bank receipts and match them again. Expected: 86.8% right invoice, 0 wrong invoice, 11.3% to Check, 2.0% unresolved payer.
 
+**Status, 2 December 2026:** built in the initial application. It has now been checked against this section, and the gaps are closed. Tests are in `radar/tests/test_customers.py`.
+- **Date and number checks (new).**
+  - Every date and number column in `load.TYPES` is checked on load. Dates are YYYY-MM-DD, lead times YYYY-MM-DD HH:MM, usage months YYYY-MM, and numbers must parse.
+  - A value that does not parse stops the run. The message names the file, the column, how many rows fail and the first line, so a damaged export never feeds a view.
+  - Blank is allowed only where the export leaves it blank (for example `paid_date`).
+- **Records.** They stay as strings after the check. The views convert what they use.
+- **Identity.**
+  - Unit tests now cover the standard name form, aliases learned from applied payments, ambiguous aliases left unused, domain matching (including two customers on one domain), free mail and confirmed aliases (one confirmation, then two for receipts).
+  - A test also proves receipt matching never uses suffix stripping. It fails if the loose form leaks into `resolve_payer`.
+- **Free mail.** The free-mail list was widened (googlemail, ymail, me, mail, zoho and others). No figure changed. The 377 leads from `mail.*` addresses could not match a customer before either.
+- **Consistency checks.** They find no failures on the data room. A synthetic test proves each mismatch (plan, seats, ARR, usage seats, no current term) becomes a Data fix row.
+- **Figures.**
+  - Payer name variants: 352, as in the pitch.
+  - Matcher back-test: 88.0% right, 0 wrong, 11.2% Check and 0.8% unresolved, against the pitch's 86.8 / 0 / 11.3 / 2.0. Aliases are learned only from earlier receipts. Right and unresolved together match the pitch (88.8%), but the split differs. Reported, not tuned. "0 wrong" holds and is tested.
+
 ### WP5. Renewal radar and health (build hour 4)
 
 - **Seat use** is active users ÷ licensed seats in the latest usage month. The trend is the last 6 months.
@@ -411,10 +426,31 @@ Decisions:
 - **Health must be checked against history.** Re-run the badge on the usage three months before each of the 43 recent churns. The pitch says 39 of 43 were under 50% seat use. If the badge does not mark most of them red, it is not ready.
 - **Expected:** 30 accounts under 50% renewing by February 2027, worth $766k, and 19 expansion accounts.
 
+**Status, 2 December 2026:** built in the initial application and checked against this section. Every expected figure matches the pitch:
+- 30 accounts under 50% renewing by 28 February 2027, worth $766k
+- 19 expansion accounts
+- in the history check, 39 of the 43 recent churners were under 50% seat use three months before they left, and the badge marks those 39 red.
+
+What changed and what was added:
+- **Tests (new).**
+  - Each risk signal at its boundary: 50% seat use is not low; 45 days overdue is 1 point and 46 is 2, which replaces the 1.
+  - NPS 6 is a detractor and 7 is not.
+  - Badge bands, weights read from config, and reasons that show the weights.
+  - The 120-day window: today is excluded, day 120 is included and day 121 is not. That ends on 28 February 2027.
+  - Ranking by points, then ARR. Churned customers are excluded.
+  - Expansion and seat use on every active row.
+- **No usage data (new).** A customer with no usage data now says "seat use is unknown" in its health reasons. Before, it showed green with no reason. No active customer on the data room is affected.
+
 ### WP6. Customer 360 (build hour 5)
 
 - **One row per customer** in a `customer_facts` tab: plan, ARR, renewal date, account manager, seat use for the last 6 months, open tickets (ID, redacted subject and status), unpaid and failed invoices, latest NPS, health badge, and the reason for the badge.
 - **The page** is `/customer/<id>` in the web app (section 3a). Every customer name on every other page links to it. The home page has a search box by name, domain or customer ID, and the search uses identity resolution, so "HUME" finds Hume Consulting.
+
+**Status, 2 December 2026:** built in the initial application and checked against this section. Tests are new.
+- **Facts.** `customer_facts.csv` has one row per customer, all 508, with every field listed above. Every active row has a health badge and a reason.
+- **Ticket and invoice tables.** The ticket table holds sanitised snippets only. The invoice table holds exactly the AR export's rows.
+- **Links.** A test checks that every customer on `/collections`, `/renewals`, `/fixes` and `/leads` (existing customers) links to `/customer/<id>`. Removing a link fails it.
+- **Search.** "HUME" resolves through the payer alias, and a website domain finds its customer.
 
 ### WP7. Lead triage (build hour 4, then 6)
 

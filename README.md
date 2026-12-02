@@ -149,4 +149,5 @@ The next morning's run reads `from_sheet/` and `from_app/`. If `from_sheet/` has
 | The page says "No run found in the out/ folder yet." | Run step 4 first, or check that `--home` points at the right folder. |
 | Red banner: "not today's data" | Expected on the data room. In production, contact the morning runner. |
 | `RUN STOPPED: ... not sanitiser output` | The ticket file is the raw Zendesk export. Radar only accepts Support's sanitised file. |
+| `RUN STOPPED: payments.csv: received_date: 1 row(s) not YYYY-MM-DD ...` | An export has a value that does not parse: a date in another format, or text in a number column. The message names the file, the column and the first line. Export it again, without editing it in a spreadsheet. |
 | `Address already in use` | Another copy is running. Close it, or use `--port 8060`. |

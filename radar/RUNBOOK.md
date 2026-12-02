@@ -26,6 +26,7 @@ For the morning runner and the Radar team. The AR Specialist only needs the READ
 |---|---|
 | `RUN STOPPED: Exports are as of …, not today` | The exports are stale. Pull them again, or tell the COO. |
 | `RUN STOPPED: … not sanitiser output` | You were given the raw ticket export. Ask Support for the sanitised file. |
+| `RUN STOPPED: <file>: <column>: ... not YYYY-MM-DD` (or `not a number`) | An export has a damaged value on the line named. Pull that export again. Opening and saving it in a spreadsheet often changes date formats. |
 | `RUN STOPPED: the top-50 list is missing` | The Top-50 tab has not been exported yet. Click Export to Radar now in the Sheet, then run again. |
 | Sheet: "Import refused … not today" | Run step 3 first. The Sheet only imports today's run. |
 | Sheet: "shared with anyone who has the link" | Change the Sheet's sharing to named people only, then import again. |

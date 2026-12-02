@@ -11,8 +11,9 @@ import collections
 import re
 
 SUFFIXES = {'group', 'llp', 'llc', 'inc', 'ltd', 'co', 'partners', 'and co', 'company', 'limited'}
-FREE_MAIL = {'gmail', 'outlook', 'hotmail', 'yahoo', 'icloud', 'aol', 'proton', 'protonmail', 'mailinator',
-             'tempmail', 'live', 'msn', 'gmx'}
+FREE_MAIL = {'gmail', 'googlemail', 'outlook', 'hotmail', 'yahoo', 'ymail', 'icloud', 'me', 'mac', 'aol', 'proton',
+             'protonmail', 'pm', 'mailinator', 'tempmail', 'live', 'msn', 'gmx', 'mail', 'zoho', 'fastmail', 'yandex',
+             'qq', '163', 'web', 'btinternet', 'comcast', 'verizon', 'att'}
 
 
 def compact(s):
