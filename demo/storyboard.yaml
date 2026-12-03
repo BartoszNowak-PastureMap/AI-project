@@ -1,0 +1,398 @@
+# Account Radar demo video: the approved script (demo/SCRIPT.md) as beats.
+#
+# Each beat is one sentence or clause. `text` is the caption; the voice reads it through speech.py. {name} is a
+# figure from facts.py, so voice, captions and cards always match the run. `do` is what happens on screen, in order,
+# from the moment the beat starts:
+#   go: /path | {path, port}        open a page on the demo server (8060; 8061 = real date; 8062 = example copy)
+#   card: section                    show a section of the title/diagram cards; step: n reveals its n-th element
+#   at: 0.5                          wait until this fraction of the beat's narration has played
+#   wait: 0.8                        wait this many seconds
+#   click / move: selector           glide the cursor there (and click)
+#   hl: selector | {sel, label, spot}  highlight it (replaces earlier highlights); hl_add keeps them; unhl clears
+#   scroll: selector | {sel, block}  smooth-scroll it into view
+#   fact: text | {text, sub} | null  key-fact banner at the bottom left
+#   chapter: [n, text]               chapter banner for Maya's asks
+#   panel: name | null; panel_step: n   overlay panel (defined under `panels:`)
+#   filter: text                     type into the worklist's "Filter rows" box
+#   search: text                     type into the top search box and press Enter
+#   close: 1                         close the evidence drawer
+#   profile: priya | nadia           who is signed in (then reload or go)
+
+meta:
+  voice: en_US-kusal-medium
+  length_scale: 1.15        # 1.0 is the voice's natural pace (~176 wpm); 1.15 ≈ 157 wpm
+  gap: 0.35                 # silence after each beat, seconds
+  lead_in: 0.7              # picture before the first words of each scene
+  tail: 0.9                 # picture after the last words of each scene
+  fps: 30
+
+panels:
+  hold_flag: |
+    <div class="pn-title">Which tickets stop a reminder</div>
+    <div class="pn-cols">
+      <div class="pn-col bad" data-step="1"><div class="pn-h">Hold</div>
+        <p>Only on evidence:</p><ul><li>the ticket <b>cites this invoice</b>, or</li>
+        <li>it uses <b>escalation language</b>: legal action, a regulator, a chargeback, cancelling</li></ul></div>
+      <div class="pn-col warn" data-step="2"><div class="pn-h">Flag</div>
+        <p>Any other open ticket.</p><ul><li>Shown beside the reminder</li><li>Priya decides in one look</li>
+        <li><b>Nothing freezes</b></li></ul></div>
+    </div>
+  card_steps: |
+    <div class="pn-title">Failed card payments: their own lane</div>
+    <div class="pn-line">
+      <div class="pn-stop" data-step="1"><b>Day 0–7</b><span>Billing engine retries</span></div>
+      <div class="pn-stop" data-step="1"><b>Day 8</b><span>Personal "update your card" note</span></div>
+      <div class="pn-stop" data-step="2"><b>Day 30</b><span>Second note</span></div>
+      <div class="pn-stop" data-step="3"><b>Day 60</b><span>A call</span></div>
+      <div class="pn-stop" data-step="4"><b>Day 120</b><span>Review: help note, then a decision</span></div>
+      <div class="pn-stop key" data-step="5"><b>Before day 150</b><span>A person decides each write-off</span></div>
+    </div>
+  day120: |
+    <div class="pn-title">The day-120 note <span class="pn-tag">Draft, with the VP Finance for approval</span></div>
+    <blockquote class="pn-note">Hi {{first name}}, the card we have on file for {{company}} hasn't gone through for
+    invoice {{number}} ({{amount}}). We'd like to help get this sorted: you can update your card here, or reply and we
+    can switch you to bank transfer or split the payment. Nothing is changing on your account in the meantime.</blockquote>
+    <p class="pn-foot">Help, not a warning: no threat, no deadline language.</p>
+
+scenes:
+
+- id: s0
+  title: Cold open
+  fade_in: black
+  beats:
+  - id: s0_1
+    text: "{overdue_k} is overdue at Ledgerline, across {overdue_n} invoices."
+    do: [{card: title}]
+  - id: s0_2
+    text: "The last collections tool was switched off after {last_tool_weeks} weeks, because it chased customers who had already paid."
+    do: [{step: 1}]
+  - id: s0_3
+    text: "This is Account Radar: the collections worklist we agreed on, running on the data as of 31 October."
+    do: [{step: 2}]
+
+- id: s1
+  title: What you asked for
+  beats:
+  - id: s1_1
+    text: "You were clear about phase one."
+    do: [{card: asks}]
+  - id: s1_2
+    text: "Collections, with cash matching underneath, and nothing else."
+    do: [{step: 1}]
+  - id: s1_3
+    text: "Never chase a customer who has already paid."
+    do: [{step: 2}]
+  - id: s1_4
+    text: "Never chase one who is disputing the bill."
+    do: [{step: 3}]
+  - id: s1_5
+    text: "Give failed card payments an owner."
+    do: [{step: 4}]
+  - id: s1_6
+    text: "Show Priya why each invoice landed where it did, and let her correct it."
+    do: [{step: 5}]
+  - id: s1_7
+    text: "Earn automatic sending; don't assume it."
+    do: [{step: 6}]
+  - id: s1_8
+    text: "And be honest about what it does to the {hours_baseline} hours."
+    do: [{step: 7}]
+
+- id: s2
+  title: Priya's morning page
+  beats:
+  - id: s2_1
+    text: "Each morning, Radar reads the exports Ledgerline already has: billing, payments, CRM, usage and support tickets, with card and bank details stripped before they leave Support."
+    do: [{go: /}, {at: 0.35}, {hl: {sel: .kpis, label: "Joined from the exports Ledgerline already has", spot: true}}]
+  - id: s2_2
+    text: "It joins them per customer."
+    do: [{hl: {sel: '.card:has(h2:has-text("Collections at a glance"))', spot: true}}]
+  - id: s2_3
+    text: "{payer_name_share} arrives under a different name, so Radar has learned {variants} payer-name variants."
+    do: [{unhl: 1}, {search: "BRANDT & LOWELL CPAS"}, {at: 0.5}, {hl: {sel: '#invoices ~ * tbody tr:has-text("BRANDT")', label: "Bank payer name → the right customer"}}]
+  - id: s2_4
+    text: "This is Priya's view."
+    do: [{go: /collections}, {hl: .page-head}]
+  - id: s2_5
+    text: "Every overdue invoice sits in exactly one lane, with the rule that put it there and the evidence behind it."
+    do: [{hl: '.card:has(.sharebar)'}, {at: 0.55}, {hl: 'table#wl thead'}]
+  - id: s2_6
+    text: "If the exports are stale, the run stops, and any page showing old data says so in red."
+    do: [{unhl: 1}, {go: {path: /collections, port: 8061}}, {hl: {sel: .banner-callout, label: "Stale data never passes silently", spot: true}}]
+  - id: s2_7
+    text: "Stale data is what sank the last tool."
+    hold: 0.4
+
+- id: s3
+  title: Already paid
+  beats:
+  - id: s3_1
+    text: "First: never chase someone who has already paid."
+    do: [{go: /collections}, {chapter: [1, "Don't chase customers who already paid"]}, {wait: 1.0}, {click: 'nav.seg a:has-text("LIKELY PAID")'}]
+  - id: s3_2
+    text: "Jessop & Orwell owe {jessop_usd}."
+    do: [{hl: '#INV-25784'}]
+  - id: s3_3
+    text: "But an ACH payment for exactly that amount arrived on 17 October, memo “Jessop payment”, and was never applied."
+    do: [{click: '#INV-25784 button[data-detail]'}, {wait: 0.5}, {hl: '#drawer .detail-block:has(h3:has-text("Why it is in this lane"))'}]
+  - id: s3_4
+    text: "So it's Likely paid: apply the receipt, don't chase."
+    do: [{hl: '#drawer .detail-block:has(h3:has-text("Next action"))'}]
+  - id: s3_5
+    text: "Across the ledger, {unapplied_k} sits in the bank unapplied, and {unapplied_overdue_k} of it pays invoices still marked overdue."
+    do: [{close: 1}, {scroll: {sel: '#receipts', block: start}}, {wait: 0.6}, {hl: {sel: '#receipts ~ .table-card', spot: true}},
+         {fact: {text: "{unapplied_usd} unapplied · {unapplied_overdue_usd} pays “overdue” invoices"}}]
+  - id: s3_6
+    text: "I tested the matcher on {matcher_n} past receipts."
+    do: [{fact: null}, {go: /reports}, {scroll: {sel: '#models', block: start}}, {wait: 0.5}, {hl: {sel: '.card:has(h3:has-text("Receipt matcher back-test"))', spot: true}}]
+  - id: s3_7
+    text: "{matcher_right_pct} found the right invoice. Not one found a wrong one."
+    do: [{fact: {text: "{matcher_n} past receipts · {matcher_right_pct1} right invoice · {matcher_wrong} wrong"}}]
+  - id: s3_8
+    text: "When it can't be sure, like Kingsway's single payment against two identical invoices, it doesn't guess."
+    do: [{fact: null}, {go: /collections}, {filter: Kingsway}, {wait: 0.4}, {hl: 'table#wl tbody'}]
+  - id: s3_9
+    text: "It sends the second one to Check."
+    do: [{hl: {sel: '#INV-25852', label: "Not sure → Check, never Send"}}]
+
+- id: s4
+  title: Disputes
+  beats:
+  - id: s4_1
+    text: "Second: never chase a customer who is disputing the bill."
+    do: [{go: '/collections?lane=hold'}, {chapter: [2, "Don't chase customers who are disputing the bill"]}]
+  - id: s4_2
+    text: "Finance can't see support tickets, so now the ticket sits beside the invoice."
+    do: [{hl: '#INV-25730 td:nth-child(5)'}]
+  - id: s4_3
+    text: "Westbrook's open ticket cites this exact invoice: the implementation fee was meant to be waived."
+    do: [{click: '#INV-25730 button[data-detail]'}, {wait: 0.5}, {hl: '#drawer .detail-block:has(h3:has-text("Why it is in this lane"))'},
+         {at: 0.6}, {hl_add: '#drawer .detail-block:has(h3:has-text("Also check"))'}]
+  - id: s4_4
+    text: "So it's on Hold, and the account manager hears first."
+    do: [{hl: '#drawer .detail-block:has(h3:has-text("Next action"))'}]
+  - id: s4_5
+    text: "You were right that holding on any open ticket was too blunt."
+    do: [{close: 1}, {panel: hold_flag}]
+  - id: s4_6
+    text: "A hold now needs evidence: the ticket cites the invoice, or uses escalation language like legal action or a chargeback."
+    do: [{panel_step: 1}]
+  - id: s4_7
+    text: "Anything else is a Flag."
+    do: [{panel_step: 2}]
+  - id: s4_8
+    text: "Harbor Engineering's ticket is about a timer display: Priya sees it beside the reminder and decides."
+    do: [{panel: null}, {click: 'nav.seg a:has-text("FLAG")'}, {wait: 0.3}, {hl: '#INV-25898 td:nth-child(5)'}]
+  - id: s4_9
+    text: "Nothing freezes."
+    do: [{hl: '#INV-25898 td:nth-child(6)'}]
+  - id: s4_10
+    text: "Then the most useful thing the join found."
+    do: [{unhl: 1}, {click: 'nav.seg a:has-text("CHECK")'}]
+  - id: s4_11
+    text: "Castell Engineering was billed for a plan they had already left, and wrote that they won't be paying."
+    do: [{click: '#INV-25764 button[data-detail]'}, {wait: 0.5}, {hl: '#drawer .detail-block:has(h3:has-text("Why it is in this lane"))'}]
+  - id: s4_12
+    text: "Support closed the ticket, but nothing shows the invoice was fixed."
+    do: [{hl_add: '#drawer .detail-block:has(h3:has-text("Next action"))'}]
+  - id: s4_13
+    text: "{disputes_n} overdue invoices, {disputes_k}, almost half of everything overdue, carry a written dispute about that very invoice."
+    do: [{close: 1}, {go: /collections}, {hl: '.card:has(.sharebar)'},
+         {fact: {text: "{disputes_n} invoices · {disputes_k} · {disputes_pct} of overdue dollars · a written dispute about that invoice"}}]
+  - id: s4_14
+    text: "That's one more than I first told you: counting tickets back to each invoice's issue date found another."
+    do: [{fact: {text: "{disputes_n} invoices · {disputes_k} · {disputes_pct} of overdue dollars · a written dispute about that invoice", sub: "was {disputes_prev}: tickets now counted from each invoice's issue date"}}]
+  - id: s4_15
+    text: "Those are wrong invoices, not slow payers."
+  - id: s4_16
+    text: "That's why Check is the biggest lane: not a chase, one question to confirm first."
+    do: [{fact: null}, {hl: {sel: '.legend a:has-text("CHECK")', label: "Biggest lane: {check_usd}", spot: true}}]
+  - id: s4_17
+    text: "This week measures how fast they close."
+    hold: 0.3
+
+- id: s5
+  title: Failed cards
+  beats:
+  - id: s5_1
+    text: "Third: failed card payments."
+    do: [{go: '/collections?lane=card'}, {chapter: [3, "Give failed card payments an owner"]}]
+  - id: s5_2
+    text: "Every one of the {card_writeoffs_all} write-offs since 2022 was a card invoice."
+    do: [{hl: 'table#wl tbody tr:nth-child(-n+4) td:nth-child(4)'}]
+  - id: s5_3
+    text: "The billing engine's retries recover what they can within ten days, and after that, nobody followed up."
+  - id: s5_4
+    text: "Now failed cards have their own lane, with dated steps: a personal note on day 8, another on day 30, a call on day 60, and a review on day 120."
+    do: [{unhl: 1}, {panel: card_steps}, {panel_step: 1}, {at: 0.45}, {panel_step: 2}, {at: 0.62}, {panel_step: 3}, {at: 0.8}, {panel_step: 4}]
+  - id: s5_5
+    text: "A countdown shows the days left before write-off, and a person decides every one."
+    do: [{panel_step: 5}, {at: 0.25}, {panel: null}, {scroll: {sel: '#writeoffs', block: start}}, {wait: 0.6}, {hl: '#writeoffs + p + .table-card'}]
+  - id: s5_6
+    text: "Anything over $2,000, like Eastman Engineering, is flagged for the VP Finance."
+    do: [{unhl: 1}, {scroll: {sel: '#INV-25973', block: center}}, {wait: 0.6}, {hl: '#INV-25973 td:nth-child(5)'}]
+  - id: s5_7
+    text: "And the day-120 note reads as help, not a warning: the tone you asked for."
+    do: [{unhl: 1}, {panel: day120}]
+    hold: 1.2
+
+- id: s6
+  title: Top accounts, and correcting the tool
+  beats:
+  - id: s6_1
+    text: "Your largest accounts always get a person."
+    do: [{go: '/collections?lane=top50'}, {chapter: [4, "Show Priya why, and let her correct it"]}]
+  - id: s6_2
+    text: "Top-50 invoices are drafted, never sent automatically, and the line has a buffer: Thornfield, ranked {thornfield_rank}, is treated the same."
+    do: [{hl: '#INV-25862 td:nth-child(6)'}, {at: 0.55}, {hl: '#INV-25862 td:nth-child(5)'}]
+  - id: s6_3
+    text: "Radar also spots stale contacts."
+    do: [{unhl: 1}, {go: '/collections?lane=card'}, {click: '#INV-25912 button[data-detail]'}]
+  - id: s6_4
+    text: "Ellery Achebe's billing contact has left, so it names who to write to instead."
+    do: [{hl: '#drawer .pill.warn'}]
+  - id: s6_5
+    text: "And when Priya knows something Radar can't, like a dispute raised by phone, she corrects it."
+    do: [{close: 1}, {go: {path: '/collections?lane=hold', port: 8062}}, {fact: {text: "Illustration: an example override", sub: "Seeded in a demo copy. Not a real dispute."}}]
+  - id: s6_6
+    text: "In her sheet she moves the invoice to Hold, with a required reason."
+    do: [{scroll: {sel: '#INV-25885', block: center}}, {wait: 0.3}, {hl: '#INV-25885'}]
+  - id: s6_7
+    text: "Next morning, Radar shows her lane, her reason, her name, and what the rule said."
+    do: [{hl: '#INV-25885 td:nth-child(1)'}, {at: 0.4}, {hl_add: '#INV-25885 .callout.override'}]
+  - id: s6_8
+    text: "Every override counts in the weekly report, and any rule overridden more than 15% of the time gets rewritten."
+    do: [{unhl: 1}, {fact: {text: "Illustration: an example override", sub: "Seeded in a demo copy. Not a real dispute.", pos: top}},
+         {scroll: {sel: '#overrides', block: start}}, {wait: 0.6}, {hl: '#overrides ~ .table-card'}]
+    hold: 0.4
+
+- id: s7
+  title: Earning automation, and the honest numbers
+  beats:
+  - id: s7_1
+    text: "Automation is earned."
+    do: [{card: stages}]
+  - id: s7_2
+    text: "Today Radar runs in shadow: it sends nothing, and Priya logs her time alongside."
+    do: [{step: 1}]
+  - id: s7_3
+    text: "Stage one is one-click approval of the Standard lane."
+    do: [{step: 2}]
+  - id: s7_4
+    text: "Stage two lets routine reminders and the early card notes send themselves, but only after overrides stay under 5% for four weeks, with no complaints, templates signed off by the VP Finance, and account managers told first."
+    do: [{step: 3}, {at: 0.3}, {step: 4}]
+  - id: s7_5
+    text: "Top-50, Hold, Flag and Check never send by themselves."
+    do: [{step: 5}]
+  - id: s7_6
+    text: "That's enforced in the code."
+    do: [{step: 6}]
+  - id: s7_7
+    text: "On hours, my model takes collections from {hours_baseline} hours a week to about {hours_model}."
+    do: [{card: hours}, {wait: 0.3}, {step: 1}]
+  - id: s7_8
+    text: "That's half, and it rests on assumed minutes."
+    do: [{step: 2}]
+  - id: s7_9
+    text: "This week, Priya's own log replaces them."
+    do: [{step: 3}]
+  - id: s7_10
+    text: "Running cost: no AI, no per-message fees, just the exports and the Google Workspace you already have."
+    do: [{step: 4}]
+    hold: 0.4
+
+- id: s8
+  title: Already built, parked
+  beats:
+  - id: s8_1
+    text: "Everything so far is phase one."
+    do: [{card: parked}]
+  - id: s8_2
+    text: "The same join already powers more: built, and parked until collections proves itself."
+    do: [{step: 1}]
+  - id: s8_3
+    text: "Any customer is one search away."
+    do: [{go: /collections}, {search: "Castell Engineering"}]
+  - id: s8_4
+    text: "Castell Engineering: under 40% of seats in use, a detractor score, the disputed invoice, and a renewal in February."
+    do: [{hl: .ring}, {at: 0.2}, {hl: '.card:has(h2:has-text("Health"))'}, {at: 0.5}, {scroll: {sel: '#invoices', block: start}}, {wait: 0.5},
+         {hl: '#invoices ~ *'}, {at: 0.85}, {scroll: {sel: main, block: start}}, {hl: .hero-facts}]
+  - id: s8_5
+    text: "What took ten minutes across four systems is one page."
+    do: [{unhl: 1}, {fact: {text: "“What do we know about this customer?”", sub: "10 minutes across 4 systems → one page"}}]
+  - id: s8_6
+    text: "The renewal radar ranks the {renewals_n} renewals of the next four months by risk."
+    do: [{fact: null}, {go: /renewals}, {hl: '.kpis .kpi:nth-child(1)'}]
+  - id: s8_7
+    text: "{under_half_n} use less than half their seats: {under_half_arr_k} of ARR."
+    do: [{hl: '.kpis .kpi:nth-child(3)'}]
+  - id: s8_8
+    text: "That signal matters."
+  - id: s8_9
+    text: "{churn_under_half} of the last {churners} customers who left were under half, three months before."
+    do: [{hl: 'main .callout.info'}]
+  - id: s8_10
+    text: "{expansion_n} accounts use every seat they pay for: ready for an expansion conversation."
+    do: [{unhl: 1}, {click: 'nav.seg a:has-text("Expansion")'}, {wait: 0.4}, {hl: '.table-card'}]
+  - id: s8_11
+    text: "Lead triage sets junk aside and sends existing customers to their account manager."
+    do: [{go: /leads}, {hl: '.kpis .kpi:nth-child(-n+3)'}]
+  - id: s8_12
+    text: "Tested on {leads_n} past leads, every lead it set aside was junk."
+    do: [{scroll: {sel: 'h2:has-text("How the rules were checked")', block: start}}, {wait: 0.5},
+         {hl: '.card:has(h3:has-text("Back-test against the SDR")) > :is(.card-head, p, .hero-facts)'},
+         {fact: {text: "{leads_n} past leads · {leads_flagged} set aside · {lead_precision} were junk · 0 became an opportunity"}}]
+  - id: s8_13
+    text: "The data-fix list gives Sales Ops {stale_n} stale billing contacts."
+    do: [{fact: null}, {go: '/fixes?type=stale_contact'}, {hl: '.table-card'}]
+  - id: s8_14
+    text: "And every team gets its own morning list."
+    do: [{unhl: 1}, {profile: nadia}, {go: /}, {scroll: {sel: 'h2:has-text("Your work today")', block: start}}]
+  - id: s8_15
+    text: "This one is Nadia's."
+    do: [{hl: 'h2:has-text("Your work today") + *'}]
+    hold: 0.5
+
+- id: s9
+  title: What's next
+  beats:
+  - id: s9_1
+    text: "So here's the shape of it."
+    do: [{card: roadmap}]
+  - id: s9_2
+    text: "Collections and cash matching are live, in shadow."
+    do: [{step: 1}]
+  - id: s9_3
+    text: "The customer page, renewals, health, expansion, leads and data fixes are built and ready to switch on, for work that takes about {parked_hours} hours a week across your teams today."
+    do: [{step: 2}, {at: 0.75}, {step: 3}]
+  - id: s9_4
+    text: "And the same data can feed what's next: the weekly metrics digest, business-review prep, forecast inputs, and alerts on low satisfaction scores."
+    do: [{step: 4}]
+  - id: s9_5
+    text: "On Friday you'll get one page: Priya's measured hours against the {hours_baseline}, the override rate by lane, and how the Check cases closed."
+    do: [{card: friday}, {step: 1}, {at: 0.4}, {step: 2}, {at: 0.7}, {step: 3}]
+  - id: s9_6
+    text: "That's the evidence for your next decision."
+    do: [{step: 4}]
+    hold: 0.6
+
+- id: s10
+  title: Thank you
+  fade_out: black
+  beats:
+  - id: s10_1
+    text: "So, in short."
+    do: [{card: end}]
+  - id: s10_2
+    text: "Radar stops chasing customers who have already paid or are disputing the bill, and gives every failed card an owner and a deadline."
+    do: [{step: 1}, {at: 0.55}, {step: 2}]
+  - id: s10_3
+    text: "Every invoice shows why it landed in its lane, and Priya can correct it."
+    do: [{step: 3}]
+  - id: s10_4
+    text: "Automatic sending is earned, one stage at a time, and the same data is ready for your teams whenever you are."
+    do: [{step: 4}]
+  - id: s10_5
+    text: "Thank you for watching, Maya. If anything raises a question before Friday, I'm happy to walk you through it."
+    do: [{step: 5}]
+    hold: 2.5

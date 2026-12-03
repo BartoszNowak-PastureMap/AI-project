@@ -74,3 +74,12 @@ Thumbs.db
 radar/out/
 radar/worklist.csv
 radar/worklist.html
+
+# Demo video: renders, working copies, voice models and recordings (customer data, large files)
+demo/out/
+demo/work/
+demo/models/
+demo/voice/
+demo/voice_ref/
+
+.venv-cb/

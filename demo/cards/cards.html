@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Account Radar demo cards</title>
+<!-- Template: double-bracketed names are filled from demo/work/facts.json by capture.py. Shown at /demo/cards.html#<section>. -->
+<style>
+  @font-face { font-family: "Inter"; src: url("/demo/assets/InterVariable.woff2") format("woff2"); font-weight: 100 900; }
+  :root { --bg: #f5f6f8; --surface: #fff; --text: #111827; --muted: #4b5563; --subtle: #6b7280; --border: #e3e6eb;
+    --accent: #4f46e5; --accent-soft: #eef0ff; --ok: #166534; --ok-bg: #e7f6ec; --bad: #a51d1d; --bad-bg: #fdecec;
+    --warn: #8a4b00; --warn-bg: #fff4e0; }
+  * { box-sizing: border-box }
+  html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: var(--bg); color: var(--text);
+    font-family: "Inter", system-ui, sans-serif; font-feature-settings: "cv11", "ss01"; -webkit-font-smoothing: antialiased; }
+  section { position: absolute; inset: 0; padding: 110px 150px; opacity: 0; transition: opacity .5s ease; pointer-events: none }
+  section.show { opacity: 1 }
+  [data-step] { opacity: 0; transform: translateY(14px); transition: opacity .55s ease, transform .55s cubic-bezier(.2,.8,.2,1) }
+  [data-step].on { opacity: 1; transform: none }
+  [data-hide].off { opacity: 0 !important; transform: translateY(-10px) }
+  .kicker { font-size: 24px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; color: var(--accent); margin: 0 0 18px }
+  h1 { font-size: 72px; line-height: 1.08; letter-spacing: -.025em; margin: 0; font-weight: 780 }
+  .brand { display: flex; align-items: center; gap: 22px }
+  .logo { width: 84px; height: 84px; border-radius: 22px; background: var(--accent); display: grid; place-items: center }
+  .logo i { width: 40px; height: 40px; border-radius: 50%; border: 6px solid #fff; position: relative; display: block }
+  .logo i::after { content: ''; position: absolute; inset: 8px; border-radius: 50%; background: #fff }
+
+  /* title */
+  #title { padding: 0 }
+  #title .bg { position: absolute; inset: -40px; background: url("/demo/bg_collections.png") center/cover;
+    filter: blur(14px) saturate(.9); transform: scale(1.04); animation: drift 30s linear infinite alternate }
+  @keyframes drift { to { transform: scale(1.1) translate(-20px, -10px) } }
+  #title .veil { position: absolute; inset: 0; background: linear-gradient(120deg, rgba(17,24,39,.86), rgba(49,46,129,.78)) }
+  #title .center { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; color: #fff }
+  #title .stack { display: grid; place-items: center }
+  #title .stack > * { grid-area: 1 / 1 }
+  #title .stat .n { font-size: 150px; font-weight: 800; letter-spacing: -.035em; line-height: 1 }
+  #title .stat .l { font-size: 46px; font-weight: 600; color: #c7d2fe; margin-top: 18px }
+  #title .why { font-size: 34px; color: #e0e7ff; margin-top: 44px; line-height: 1.45; font-weight: 500 }
+  #title .titleblock h1 { font-size: 120px; color: #fff }
+  #title .titleblock .brand { justify-content: center; margin-bottom: 26px }
+  #title .titleblock .logo { width: 110px; height: 110px; border-radius: 28px; background: #6366f1 }
+  #title .titleblock p { font-size: 34px; color: #c7d2fe; margin: 26px 0 0; font-weight: 550 }
+
+  /* asks */
+  #asks h1 { font-size: 58px; max-width: 1500px }
+  ol.asks { list-style: none; padding: 0; margin: 56px 0 0; display: grid; grid-template-columns: 1fr 1fr; gap: 22px 40px; counter-reset: a }
+  ol.asks li { counter-increment: a; background: var(--surface); border: 2px solid var(--border); border-radius: 20px;
+    padding: 28px 32px; font-size: 34px; font-weight: 620; display: flex; gap: 22px; align-items: center; letter-spacing: -.01em }
+  ol.asks li::before { content: counter(a); flex: none; width: 58px; height: 58px; border-radius: 50%; background: var(--accent-soft);
+    color: var(--accent); display: grid; place-items: center; font-weight: 800; font-size: 30px }
+
+  /* stages */
+  .ladder { display: grid; grid-template-columns: repeat(3, 1fr); gap: 30px; margin-top: 56px }
+  .stage { background: var(--surface); border: 2px solid var(--border); border-radius: 24px; padding: 34px 36px; position: relative; min-height: 360px }
+  .stage .num { font-size: 22px; font-weight: 750; letter-spacing: .12em; text-transform: uppercase; color: var(--subtle) }
+  .stage h2 { font-size: 44px; margin: 10px 0 16px; letter-spacing: -.02em }
+  .stage p { font-size: 27px; line-height: 1.45; color: var(--muted); margin: 0 }
+  .stage.now { border-color: var(--accent); box-shadow: 0 0 0 6px var(--accent-soft) }
+  .here { position: absolute; top: -22px; right: 26px; background: var(--accent); color: #fff; font-size: 21px; font-weight: 700;
+    border-radius: 999px; padding: 8px 18px }
+  .gates { margin: 20px 0 0; padding: 0; list-style: none; font-size: 23px; color: var(--text) }
+  .gates li { padding: 7px 0 7px 36px; position: relative; font-weight: 560 }
+  .gates li::before { content: '✓'; position: absolute; left: 0; color: var(--ok); font-weight: 900 }
+  .never { margin-top: 36px; background: var(--bad-bg); border: 2px solid #f3b4b4; color: var(--bad); border-radius: 20px;
+    padding: 26px 34px; font-size: 34px; font-weight: 750; display: flex; align-items: center; justify-content: space-between }
+  .never .tag { font-size: 22px; background: var(--bad); color: #fff; border-radius: 999px; padding: 9px 20px; font-weight: 700 }
+
+  /* hours */
+  .bars { margin-top: 70px; display: grid; gap: 34px; max-width: 1500px }
+  .bar { display: grid; grid-template-columns: 330px 1fr; align-items: center; gap: 30px; font-size: 32px; font-weight: 650 }
+  .bar .track { height: 86px; background: #e9ebf0; border-radius: 16px; position: relative; overflow: hidden }
+  .bar .fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 16px; display: flex; align-items: center; justify-content: flex-end;
+    padding-right: 26px; color: #fff; font-size: 40px; font-weight: 800; width: 0; transition: width 1.2s cubic-bezier(.2,.8,.2,1) }
+  .bar .fill.today { background: #9ca3af } .bar .fill.model { background: var(--accent) }
+  .on .fill.today { width: 100% } .on .fill.model { width: calc(100% * [[hours_model]] / [[hours_baseline]]) }
+  .notes { display: flex; gap: 22px; margin-top: 46px; flex-wrap: wrap }
+  .note { font-size: 28px; font-weight: 650; border-radius: 999px; padding: 14px 28px; background: var(--warn-bg); color: var(--warn) }
+  .note.ok { background: var(--ok-bg); color: var(--ok) }
+  .cost { margin-top: 56px; font-size: 34px; font-weight: 700; background: var(--surface); border: 2px solid var(--border); border-radius: 20px;
+    padding: 26px 34px; display: inline-flex; gap: 22px; align-items: center }
+  .cost span { color: var(--muted); font-weight: 600 }
+
+  /* parked */
+  #parked { display: grid; place-items: center; text-align: center }
+  #parked h1 { font-size: 104px }
+  #parked p { font-size: 40px; color: var(--muted); margin: 26px 0 0; font-weight: 560 }
+  .chips { display: flex; gap: 16px; justify-content: center; margin-top: 46px; flex-wrap: wrap; max-width: 1400px }
+  .chip { font-size: 28px; font-weight: 650; background: var(--surface); border: 2px solid var(--border); border-radius: 999px; padding: 14px 26px }
+
+  /* roadmap */
+  .cols { display: grid; grid-template-columns: 1fr 1.25fr 1fr; gap: 28px; margin-top: 52px }
+  .col { background: var(--surface); border: 2px solid var(--border); border-radius: 24px; padding: 32px 34px }
+  .col h2 { font-size: 34px; margin: 0 0 22px; letter-spacing: -.015em; display: flex; gap: 14px; align-items: center }
+  .col h2 .dot { width: 18px; height: 18px; border-radius: 50% }
+  .col.live { border-color: #86efac } .col.live .dot { background: #22c55e }
+  .col.ready .dot { background: var(--accent) } .col.next .dot { background: #f59e0b }
+  .col ul { list-style: none; margin: 0; padding: 0 }
+  .col li { font-size: 27px; padding: 11px 0; border-bottom: 1px solid #eef0f3; display: flex; justify-content: space-between; gap: 16px; font-weight: 560 }
+  .col li:last-child { border-bottom: 0 }
+  .col li code { font: 700 20px "Inter", sans-serif; color: var(--subtle); background: #f3f4f6; border-radius: 8px; padding: 4px 10px; align-self: center }
+  .foot { margin-top: 20px; font-size: 24px; font-weight: 700; color: var(--accent); background: var(--accent-soft); border-radius: 14px; padding: 14px 18px }
+
+  /* end */
+  #end { background: linear-gradient(120deg, #111827, #312e81); color: #fff; display: grid; place-items: center }
+  #end .stack { display: grid; place-items: center; width: 1500px }
+  #end .stack > * { grid-area: 1 / 1 }
+  #end .recap { width: 100%; transition: opacity .6s ease, transform .6s ease }
+  #end .kicker { color: #a5b4fc }
+  #end h1 { color: #fff }
+  #end ul { list-style: none; padding: 0; margin: 50px 0 0; display: grid; gap: 22px }
+  #end li { font-size: 40px; font-weight: 620; letter-spacing: -.01em; display: flex; gap: 26px; align-items: center;
+    background: rgba(255,255,255,.07); border: 2px solid rgba(255,255,255,.12); border-radius: 20px; padding: 24px 32px }
+  #end li::before { content: '✓'; flex: none; width: 56px; height: 56px; border-radius: 50%; background: #22c55e; color: #052e16;
+    display: grid; place-items: center; font-weight: 900; font-size: 30px }
+  #end .thanks { text-align: center }
+  #end .thanks .brand { justify-content: center; margin-bottom: 34px }
+  #end .thanks .logo { width: 110px; height: 110px; border-radius: 28px; background: #6366f1 }
+  #end .thanks h1 { font-size: 132px }
+  #end .thanks p { font-size: 36px; color: #c7d2fe; margin: 28px 0 0; font-weight: 550 }
+
+  /* friday */
+  #friday .items { margin-top: 56px; display: grid; gap: 22px; max-width: 1400px }
+  #friday .item { background: var(--surface); border: 2px solid var(--border); border-radius: 20px; padding: 28px 34px; font-size: 38px;
+    font-weight: 650; display: flex; gap: 24px; align-items: center }
+  #friday .item b { color: var(--accent); font-size: 40px }
+  #friday .decision { margin-top: 40px; font-size: 32px; font-weight: 650; color: #fff; background: #111827; border-radius: 18px;
+    padding: 24px 34px; display: inline-flex; gap: 18px; align-items: center }
+  #friday .decision .brand { gap: 14px } #friday .decision .logo { width: 48px; height: 48px; border-radius: 13px }
+  #friday .decision .logo i { width: 22px; height: 22px; border-width: 4px } #friday .decision .logo i::after { inset: 4px }
+</style>
+</head>
+<body>
+
+<section id="title">
+  <div class="bg"></div><div class="veil"></div>
+  <div class="center"><div class="stack">
+    <div class="stat" data-hide="2">
+      <div class="n">[[overdue_usd]]</div>
+      <div class="l">overdue · [[overdue_n]] invoices</div>
+      <div class="why" data-step="1">The last collections tool was switched off after [[last_tool_weeks]] weeks.<br>It chased customers who had already paid.</div>
+    </div>
+    <div class="titleblock" data-step="2">
+      <div class="brand"><div class="logo"><i></i></div></div>
+      <h1>Account Radar</h1>
+      <p>Collections, phase one · for Maya Lindqvist, COO · data as of 31 October 2026</p>
+    </div>
+  </div></div>
+</section>
+
+<section id="asks">
+  <div class="kicker">What you asked for</div>
+  <h1 data-step="1">Phase one: collections, with cash matching underneath. Nothing else.</h1>
+  <ol class="asks">
+    <li data-step="2">Don't chase customers who already paid</li>
+    <li data-step="3">Don't chase customers who are disputing the bill</li>
+    <li data-step="4">Give failed card payments an owner</li>
+    <li data-step="5">Show Priya why, and let her correct it</li>
+    <li data-step="6">Earn auto-send, don't assume it</li>
+    <li data-step="7">Be honest about the [[hours_baseline]] hours</li>
+  </ol>
+</section>
+
+<section id="stages">
+  <div class="kicker">What you asked for · 5 of 6</div>
+  <h1>Automation is earned, one stage at a time</h1>
+  <div class="ladder">
+    <div class="stage now" data-step="1"><span class="here">You are here</span><div class="num">Stage 0</div><h2>Shadow</h2>
+      <p>Radar sends nothing. Priya keeps a time log alongside it.</p></div>
+    <div class="stage" data-step="2"><div class="num">Stage 1</div><h2>Batch approval</h2>
+      <p>The Standard lane approved in one click. Still a person's send.</p></div>
+    <div class="stage" data-step="3"><div class="num">Stage 2</div><h2>Auto-send</h2>
+      <p>7-day and courtesy reminders; day-8 and day-30 card notes. Only when:</p>
+      <ul class="gates" data-step="4"><li>Overrides under 5% for 4 weeks</li><li>No complaints</li>
+        <li>VP Finance signs off the templates</li><li>Account managers told first</li></ul></div>
+  </div>
+  <div class="never" data-step="5">Top-50 · Hold · Flag · Check never send by themselves <span class="tag" data-step="6">Enforced in code</span></div>
+</section>
+
+<section id="hours">
+  <div class="kicker">What you asked for · 6 of 6</div>
+  <h1>Collections: hours a week</h1>
+  <div class="bars" data-step="1">
+    <div class="bar"><span>Today</span><div class="track"><div class="fill today">[[hours_baseline]] h</div></div></div>
+    <div class="bar"><span>With Radar, modelled</span><div class="track"><div class="fill model">≈ [[hours_model]] h</div></div></div>
+  </div>
+  <div class="notes">
+    <span class="note" data-step="2">About half · every minute in the model is assumed</span>
+    <span class="note ok" data-step="3">This week: Priya's own time log replaces the assumptions</span>
+  </div>
+  <div class="cost" data-step="4">Running cost <span>No AI · no per-message fees · existing exports + Google Workspace</span></div>
+</section>
+
+<section id="parked">
+  <div>
+    <div class="kicker">Beyond phase one</div>
+    <h1>Already built</h1>
+    <p data-step="1">Same joined data. Parked until collections proves itself.</p>
+    <div class="chips" data-step="1"><span class="chip">Customer page</span><span class="chip">Renewal radar</span><span class="chip">Account health</span>
+      <span class="chip">Expansion</span><span class="chip">Lead triage</span><span class="chip">Data fixes</span></div>
+  </div>
+</section>
+
+<section id="roadmap">
+  <div class="kicker">The shape of it</div>
+  <h1>One joined view, switched on a team at a time</h1>
+  <div class="cols">
+    <div class="col live" data-step="1"><h2><span class="dot"></span>Live, in shadow</h2>
+      <ul><li>Collections <code>FIN-1</code></li><li>Cash matching <code>FIN-2</code></li></ul></div>
+    <div class="col ready" data-step="2"><h2><span class="dot"></span>Built, ready to switch on</h2>
+      <ul><li>Customer page <code>OPS-3</code></li><li>Renewals <code>CS-2</code></li><li>Account health <code>CS-3</code></li>
+        <li>Expansion <code>CS-5</code></li><li>Lead triage <code>SAL-1</code></li><li>Data fixes <code>OPS-2</code></li></ul>
+      <div class="foot" data-step="3">≈ [[parked_hours]] h a week spent on these jobs today</div></div>
+    <div class="col next" data-step="4"><h2><span class="dot"></span>Next, on the same data</h2>
+      <ul><li>Weekly metrics digest <code>OPS-1</code></li><li>Business-review prep <code>CS-4</code></li>
+        <li>Forecast inputs <code>FIN-7</code></li><li>Low-score alerts <code>SUP-5</code></li></ul></div>
+  </div>
+</section>
+
+<section id="friday">
+  <div class="kicker">End of shadow week</div>
+  <h1>Friday: one page</h1>
+  <div class="items">
+    <div class="item" data-step="1"><b>1</b>Priya's measured hours against the [[hours_baseline]]</div>
+    <div class="item" data-step="2"><b>2</b>Override rate by lane</div>
+    <div class="item" data-step="3"><b>3</b>How the Check cases closed</div>
+  </div>
+  <div class="decision" data-step="4"><span class="brand"><span class="logo"><i></i></span></span>The evidence for your next decision: batch approval</div>
+</section>
+
+<section id="end">
+  <div class="stack">
+    <div class="recap" data-hide="5">
+      <div class="kicker">In short</div>
+      <h1>Phase one, in four lines</h1>
+      <ul>
+        <li data-step="1">Customers who have paid, or are disputing the bill, are not chased</li>
+        <li data-step="2">Every failed card has an owner and a deadline</li>
+        <li data-step="3">Every lane shows its reason, and Priya can correct it</li>
+        <li data-step="4">Automatic sending is earned, one stage at a time</li>
+      </ul>
+    </div>
+    <div class="thanks" data-step="5">
+      <div class="brand"><span class="logo"><i></i></span></div>
+      <h1>Thank you</h1>
+      <p>Questions before Friday? Happy to walk you through any of it.</p>
+    </div>
+  </div>
+</section>
+
+<script>
+  let current = null;
+  function show(id) {
+    document.querySelectorAll('section').forEach(s => s.classList.toggle('show', s.id === id));
+    current = document.getElementById(id);
+    current.querySelectorAll('[data-step]').forEach(e => e.classList.remove('on'));
+    current.querySelectorAll('[data-hide]').forEach(e => e.classList.remove('off'));
+  }
+  function cardStep(n) {
+    current.querySelectorAll('[data-step]').forEach(e => e.classList.toggle('on', +e.dataset.step <= n));
+    current.querySelectorAll('[data-hide]').forEach(e => e.classList.toggle('off', +e.dataset.hide <= n));
+  }
+  show(location.hash.slice(1) || 'title');
+</script>
+</body>
+</html>
